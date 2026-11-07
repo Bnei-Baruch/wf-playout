@@ -29,6 +29,13 @@ import {
   snapMs,
   stepKeyframe
 } from "../shared/keyframes";
+import {
+  filePathOf,
+  getLineupLessons,
+  parseTimecode,
+  resolveLesson
+} from "../shared/lineup";
+import {buildHlsPath} from "../shared/hls-path";
 
 
 class Playouts extends Component {
@@ -84,7 +91,20 @@ class Playouts extends Component {
     keyframes: null,        // Int32Array of keyframe start times (ms) for the loaded file
     keyframeStatus: "",     // '' | 'loading' | 'ok' | 'unavailable'
     keyframeCount: 0,
-    snapInfo: {}            // pair index -> {delta, status: 'kf'|'stale'|'pending'|'unavailable'}
+    snapInfo: {},           // pair index -> {delta, status: 'kf'|'stale'|'pending'|'unavailable'}
+
+    // Lineup import. lineupOriginMs is where the published file the production team marked
+    // against starts inside the workflow file loaded in the player — see shared/lineup.js.
+    showLineup: false,
+    lineupDate: new Date().toLocaleDateString('sv'),
+    lineupPickerDate: new Date(),
+    lineupLessons: null,    // null = not fetched yet, [] = fetched and empty
+    lineupError: "",
+    lineupLoading: false,
+    lineupSelected: null,   // the lineup lesson object
+    lineupResolved: null,   // {status, record, kmFile, np, hint, tried}
+    lineupOriginMs: 0,
+    lineupPartsChecked: {}  // part id -> bool
   };
 
   componentDidMount() {
@@ -622,6 +642,249 @@ class Playouts extends Component {
     });
   }
 
+  // ----------------------------------------------------------------- lineup import
+  //
+  // lineup.kab.info holds the part marks made by production. Its timecodes are relative to the
+  // published kmedia file; the player holds the workflow file that published file was cut out of.
+  // lineupOriginMs bridges the two and is the one value an operator has to establish by ear.
+
+  toggleLineup = () => {
+    const {showLineup, lineupLessons, lineupDate} = this.state;
+    this.setState({showLineup: !showLineup});
+    if (!showLineup && lineupLessons === null) this.loadLineupLessons(lineupDate);
+  };
+
+  changeLineupDate = (picked) => {
+    const lineupDate = picked.toLocaleDateString('sv');
+    this.setState({lineupPickerDate: picked, lineupDate});
+    this.loadLineupLessons(lineupDate);
+  };
+
+  loadLineupLessons = (date) => {
+    this.setState({lineupLoading: true, lineupError: "", lineupLessons: null,
+                   lineupSelected: null, lineupResolved: null});
+    getLineupLessons(date)
+      .then(lessons => {
+        console.log(":: Got lineup lessons: ", lessons);
+        this.setState({lineupLessons: lessons, lineupLoading: false});
+      })
+      .catch(ex => {
+        // Most likely CORS: lineup.kab.info sends no Access-Control-Allow-Origin today.
+        console.log(":: Lineup fetch failed", ex);
+        this.setState({lineupLoading: false, lineupLessons: [],
+                       lineupError: `Could not reach lineup (${ex.message}). If this is CORS, the lineup service needs Access-Control-Allow-Origin.`});
+      });
+  };
+
+  selectLineupLesson = async (lesson) => {
+    this.setState({lineupSelected: lesson, lineupResolved: null, lineupLoading: true, lineupError: ""});
+    let resolved;
+    try {
+      resolved = await resolveLesson(lesson);
+    } catch (ex) {
+      console.log(":: Lineup resolve failed", ex);
+      this.setState({lineupLoading: false, lineupError: `Resolve failed: ${ex.message}`});
+      return;
+    }
+    console.log(":: Lineup resolved: ", resolved);
+    const lineupPartsChecked = {};
+    (lesson.parts || []).forEach(p => { lineupPartsChecked[p.id] = true; });
+    this.setState({
+      lineupResolved: resolved,
+      lineupOriginMs: (resolved.hint && resolved.hint.originMs) || 0,
+      lineupPartsChecked,
+      lineupLoading: false
+    });
+    if (resolved.status !== 'matched') return;
+    // Load through the normal path so file_data, the player and the keyframe prefetch all follow.
+    // The record's workflow date is often not the lineup date, so it may not be in `files` yet.
+    this.setState(prev => {
+      const known = (prev.files || []).some(f => f && f.source_id === resolved.record.source_id);
+      return {files: known ? prev.files : [...(prev.files || []), resolved.record]};
+    }, () => this.selectFile(resolved.record.source_id));
+  };
+
+  setLineupOriginFromPlayer = () => {
+    const video = this.playerRef.current;
+    if (!video) return;
+    // Floor to a whole second, the same convention setIn uses.
+    const lineupOriginMs = Math.floor(video.currentTime) * 1000;
+    console.log(":: Set lineup origin: ", lineupOriginMs);
+    this.setState({lineupOriginMs});
+  };
+
+  seekToLineupOrigin = () => {
+    this.jumpPoint(this.state.lineupOriginMs || 0);
+  };
+
+  // Part timecodes shifted into the loaded file's timeline. Recomputed on every origin change so
+  // the operator sees where each part will land before importing anything.
+  lineupPreviewRows = () => {
+    const {lineupSelected, lineupResolved, lineupOriginMs} = this.state;
+    if (!lineupSelected || !lineupResolved || lineupResolved.status !== 'matched') return [];
+    const maxMs = Math.floor((Number(lineupResolved.record.source.converted.duration) || 0) * 1000);
+    return (lineupSelected.parts || [])
+      .slice()
+      .sort((a, b) => (a.partNumber || 0) - (b.partNumber || 0))
+      .map(part => {
+        const startMs = parseTimecode(part.startTimecode);
+        const endMs = parseTimecode(part.endTimecode);
+        const parsed = startMs !== null && endMs !== null && endMs > startMs;
+        const inMs = parsed ? startMs + lineupOriginMs : null;
+        const outMs = parsed ? endMs + lineupOriginMs : null;
+        const fits = parsed && inMs >= 0 && outMs <= maxMs;
+        return {part, startMs, endMs, inMs, outMs, parsed, fits, maxMs};
+      });
+  };
+
+  // Shared by both import actions: turn the checked parts into playlist rows on the loaded file's
+  // timeline, keyframe-snapping each in point. Returns null (having alerted) when nothing is usable.
+  buildLineupRows = async () => {
+    const {lineupResolved, lineupSelected, lineupOriginMs, lineupPartsChecked, isHls} = this.state;
+    if (!lineupResolved || lineupResolved.status !== 'matched') return null;
+    const record = lineupResolved.record;
+    // addToPlaylist destructures these unguarded; an archive record would throw there.
+    if (!record.source || !record.source.converted || !record.source.converted.filename) {
+      alert('This lineup lesson has no playable workflow source.');
+      return null;
+    }
+    const {source_id, sha1, file_name} = record;
+    const {file_uid, duration} = record.source.converted;
+    const uid = (record.line && record.line.uid) || null;
+    const path = filePathOf(record);
+
+    const entry = await getKeyframes(path, Number(duration));
+    const times = entry && entry.ok ? entry.times : null;
+
+    const built = this.lineupPreviewRows()
+      .filter(r => r.parsed && r.fits && lineupPartsChecked[r.part.id])
+      .map(r => {
+        const partEndMs = r.outMs;
+        // Snap against the part's own end, not the file end, so the guard in snapPairIn can still
+        // refuse to push an in point past the content of a short part.
+        const inMs = this.snapPairIn(r.inMs, partEndMs, times);
+        // The clip always runs to the end of the file; end_hafaka is the production cue marking
+        // where the part itself finishes, and is what savePlaylist totals on.
+        const outMs = r.maxMs;
+        return {
+          delta: inMs - r.inMs,
+          row: {
+            source_id, sha1, file_name, uid, file_uid, duration,
+            file_path: path,
+            hls_path: buildHlsPath(path, {inMs, outMs}),
+            isHls,
+            inpoint: [inMs],
+            outpoint: [outMs],
+            end_hafaka: partEndMs,
+            sadnaInOuts: [],
+            shiftAudio: 0,
+            shiftVideo: 0,
+            lineup: {
+              lessonId: lineupSelected.id,
+              partId: r.part.id,
+              partNumber: r.part.partNumber,
+              sourceRef: lineupSelected.sourceRef,
+              originMs: lineupOriginMs,
+              openingStatement: r.part.openingStatement || null,
+              closingStatement: r.part.closingStatement || null
+            }
+          }
+        };
+      });
+
+    if (built.length === 0) {
+      alert('No importable parts selected.');
+      return null;
+    }
+    return {built, times, record};
+  };
+
+  importLineupParts = async () => {
+    const result = await this.buildLineupRows();
+    if (!result) return;
+    const {built, times} = result;
+    const {playlist, lineupOriginMs} = this.state;
+    const rows = built.map(b => b.row);
+    const snapped = built.filter(b => b.delta !== 0).length;
+    console.log(`:: Imported ${rows.length} lineup parts (origin ${lineupOriginMs}ms, ${snapped} in points keyframe-snapped)`, rows);
+
+    // Mirror the imported pairs into the In/Out Points editor so they are visible and nudgeable,
+    // the same way addToPlaylist leaves its pairs on screen after adding. editingPlaylistIndex is
+    // cleared first: these pairs describe the import, not whichever row was being edited before.
+    const snapInfo = {};
+    built.forEach((b, i) => { snapInfo[i] = {delta: b.delta, status: times ? 'kf' : 'unavailable'}; });
+
+    this.setState({
+      playlist: [...(playlist || []), ...rows],
+      inpoint: rows.map(r => r.inpoint[0]),
+      outpoint: rows.map(r => r.outpoint[0]),
+      end_hafaka: rows[rows.length - 1].end_hafaka,
+      snapInfo,
+      currentInOutIndex: 0,
+      editingPlaylistIndex: null,
+      hasUnsavedChanges: true
+    });
+    if (!times) alert(`Imported ${rows.length} parts, but the keyframe index for this file was unavailable — in points are not keyframe-aligned.`);
+  };
+
+  // Playlist names end up as the Ply{N} numbering in generatePlaylist, which sorts playlist_db by
+  // name — so the part number is zero-padded to keep lexical order equal to broadcast order.
+  lineupPlaylistName = (partNumber) => String(partNumber ?? 0).padStart(2, '0');
+
+  // putData swallows failures without invoking its callback, so a dead backend would hang here.
+  putPlaylist = (name, json) => new Promise(resolve => {
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+    setTimeout(() => finish(false), 15000);
+    try {
+      putData(`shidur/playlist/${name}`, json, () => finish(true));
+    } catch (ex) {
+      console.log(':: Save playlist failed', name, ex);
+      finish(false);
+    }
+  });
+
+  // One saved playlist per part, in a single click. Deliberately separate from importLineupParts:
+  // that one stages rows for editing, this one writes straight to the shared playlist DB.
+  createPlaylistsPerLineupPart = async () => {
+    const result = await this.buildLineupRows();
+    if (!result) return;
+    const {built} = result;
+    const {autoplay, playlistDate, playlist_db} = this.state;
+    const rows = built.map(b => b.row);
+    const names = rows.map(r => this.lineupPlaylistName(r.lineup.partNumber));
+
+    const clashes = names.filter(n => playlist_db && playlist_db[n]);
+    const warning = clashes.length
+      ? `\n\n${clashes.length} of these already exist and will be OVERWRITTEN:\n${clashes.join('\n')}`
+      : '';
+    if (!window.confirm(`Create ${rows.length} playlists, one per part?\n\n${names.join('\n')}${warning}`)) return;
+
+    const date = playlistDate.toUTCString();
+    const saved = [];
+    const failed = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const json = {
+        autoplay,
+        playlist: [row],
+        date,
+        total: toHms((row.end_hafaka - row.inpoint[0]) / 1000)
+      };
+      // Sequential: this is a small JSON store, and a partial failure should stop somewhere legible.
+      const ok = await this.putPlaylist(names[i], json);
+      (ok ? saved : failed).push(names[i]);
+    }
+
+    console.log(`:: Created ${saved.length} playlists from lineup parts`, {saved, failed});
+    getData('shidur/playlist', db => this.setState({playlist_db: db}));
+    if (failed.length) {
+      alert(`Created ${saved.length} of ${rows.length} playlists.\nFailed: ${failed.join(', ')}`);
+    } else {
+      alert(`Created ${saved.length} playlists.`);
+    }
+  };
+
   setLang = (val) => {
     console.log(val)
     this.state.hls.audioTrack = val;
@@ -864,6 +1127,21 @@ class Playouts extends Component {
       const alignment = await this.alignPlaylistDbToKeyframes(playlist_db);
       const aligned_db = alignment.db;
 
+      // Both export stages are off: Companion only accepts values for custom variables that
+      // already exist there (every name we invent past its configured slots answers 404), and the
+      // VOD machine is not reachable from the HTTPS page. Flip either back to true to re-enable —
+      // the code below is left inline and unindented so the change stays a one-line diff.
+      const SEND_COMPANION = false;
+      const SEND_VOD = false;
+
+      let companionSuccessCount = 0;
+      let companionFailCount = 0;
+      const companionErrors = [];
+      let vodSuccessCount = 0;
+      let vodFailCount = 0;
+      const vodErrors = [];
+
+      if (SEND_COMPANION) {
       // Prepare companion variables for all playlists
       const companionVariables = {};
       
@@ -919,10 +1197,7 @@ class Playouts extends Component {
       // Send to companion server using individual POST requests for each variable
       const companionUrl = process.env.REACT_APP_COMPANION_URL || 'http://localhost:8000';
       const variableNames = Object.keys(companionVariables);
-      let companionSuccessCount = 0;
-      let companionFailCount = 0;
-      const companionErrors = [];
-      
+
       for (const varName of variableNames) {
         const value = companionVariables[varName];
         try {
@@ -944,14 +1219,14 @@ class Playouts extends Component {
       }
       
       console.log(`Companion update complete: ${companionSuccessCount} success, ${companionFailCount} failed`);
-      
+      }
+
+      if (SEND_VOD) {
       // Generate and send VOD JSON files
       console.log('Generating VOD JSON files...');
       const vodUrl = process.env.REACT_APP_VOD_URL || 'http://10.66.1.76';
-      let vodSuccessCount = 0;
-      let vodFailCount = 0;
-      const vodErrors = [];
-      
+      const playlistNames = Object.keys(aligned_db).sort();
+
       // First, clear all existing VOD maps
       try {
         console.log('Clearing existing VOD maps...');
@@ -1004,7 +1279,8 @@ class Playouts extends Component {
       }
       
       console.log(`VOD update complete: ${vodSuccessCount} success, ${vodFailCount} failed`);
-      
+      }
+
       // Send POST request to playlist generate endpoint (via nginx proxy)
       try {
         console.log('Triggering playlist generation...');
@@ -1046,13 +1322,23 @@ class Playouts extends Component {
       const totalSuccess = companionSuccessCount + vodSuccessCount;
       const totalFail = companionFailCount + vodFailCount;
 
+      // Report a disabled stage as disabled rather than as a successful export of nothing.
+      const skipped = [];
+      if (!SEND_COMPANION) skipped.push('Companion');
+      if (!SEND_VOD) skipped.push('VOD');
+      const skippedMsg = skipped.length ? `\n\n⚠ ${skipped.join(' and ')} export disabled in code — nothing was sent.` : '';
+
       if (totalFail === 0) {
-        alert(`✓ Successfully generated playlists!\n\nCompanion: ${companionSuccessCount} variables\nVOD: ${vodSuccessCount} JSON files${alignMsg}`);
+        let okMsg = `✓ Successfully generated playlists!\n`;
+        if (SEND_COMPANION) okMsg += `\nCompanion: ${companionSuccessCount} variables`;
+        if (SEND_VOD) okMsg += `\nVOD: ${vodSuccessCount} JSON files`;
+        alert(okMsg + skippedMsg + alignMsg);
       } else {
         let errorMsg = `Generated playlists with some errors:\n\n`;
-        errorMsg += `✓ Companion: ${companionSuccessCount} success, ${companionFailCount} failed\n`;
-        errorMsg += `✓ VOD: ${vodSuccessCount} success, ${vodFailCount} failed\n\n`;
-        
+        if (SEND_COMPANION) errorMsg += `✓ Companion: ${companionSuccessCount} success, ${companionFailCount} failed\n`;
+        if (SEND_VOD) errorMsg += `✓ VOD: ${vodSuccessCount} success, ${vodFailCount} failed\n`;
+        errorMsg += skippedMsg + `\n\n`;
+
         if (companionErrors.length > 0) {
           errorMsg += `Companion errors:\n${companionErrors.slice(0, 3).join('\n')}\n`;
           if (companionErrors.length > 3) errorMsg += `... and ${companionErrors.length - 3} more\n`;
@@ -1253,14 +1539,29 @@ class Playouts extends Component {
     return <span style={{...base, background: '#fff8e1', color: '#ef6c00'}} title="Moved back to the nearest earlier video keyframe">KF {info.delta > 0 ? '+' : ''}{info.delta}ms</span>;
   }
 
+  // The furthest position the player can actually be seeked to. Setting currentTime to exactly
+  // duration lands outside the seekable range and throws inside hls.js's InterstitialsController,
+  // so stop at the last whole second — and back off one more when duration is a whole number.
+  safeEndSeconds = () => {
+    const video = this.playerRef.current;
+    if (!video || !video.duration || !isFinite(video.duration)) return null;
+    let lastSec = Math.floor(video.duration);
+    if (Math.abs(lastSec - video.duration) < 1e-6) lastSec = Math.max(0, lastSec - 1);
+    return lastSec;
+  }
+
   // Function to jump player to specific time
   jumpPoint = (timeInMilliseconds) => {
     // 0 is a legitimate target — it is the first keyframe.
     if (timeInMilliseconds === null || timeInMilliseconds === undefined || !this.playerRef.current) return;
-    
+
     // Convert milliseconds to seconds for the video player
-    const timeInSeconds = timeInMilliseconds / 1000;
-    
+    let timeInSeconds = timeInMilliseconds / 1000;
+
+    // Out points sit at the end of the file, so jumping to one asks for exactly duration.
+    const safeEnd = this.safeEndSeconds();
+    if (safeEnd !== null && timeInSeconds > safeEnd) timeInSeconds = safeEnd;
+
     try {
       // Set the player's current time
       this.playerRef.current.currentTime = timeInSeconds;
@@ -1273,16 +1574,12 @@ class Playouts extends Component {
   // Function to jump to the end of the video
   jumpToEnd = () => {
     const video = this.playerRef.current;
-    if (!video || !video.duration) return;
-    
+    const lastSec = this.safeEndSeconds();
+    if (lastSec === null) return;
+
     try {
-      // Jump to the last rounded whole second (avoid exact end when duration is integer)
-      let lastSec = Math.floor(video.duration);
-      if (Math.abs(lastSec - video.duration) < 1e-6) {
-        lastSec = Math.max(0, lastSec - 1);
-      }
       video.currentTime = lastSec;
-      
+
       console.log(`Jumped to end rounded second: ${lastSec}s`);
     } catch (error) {
       console.log('Error during jump to end operation:', error);
@@ -1445,7 +1742,7 @@ class Playouts extends Component {
 
   render() {
     try {
-      const {isHls, inpoint, outpoint, end_hafaka, find_uid, autoplay, selected_playlist, playlist_db, playlist_name, file_data, lang_options, video_options, selected_lang, files, selected_video, playlist, playlistDate, editingPlaylistIndex, showSettings, sadnaInOuts, currentSadnaIndex, currentInOutIndex, shiftAudio, shiftVideo, keyframeStatus, keyframeCount} = this.state;
+      const {isHls, inpoint, outpoint, end_hafaka, find_uid, autoplay, selected_playlist, playlist_db, playlist_name, file_data, lang_options, video_options, selected_lang, files, selected_video, playlist, playlistDate, editingPlaylistIndex, showSettings, sadnaInOuts, currentSadnaIndex, currentInOutIndex, shiftAudio, shiftVideo, keyframeStatus, keyframeCount, showLineup, lineupLessons, lineupLoading, lineupError, lineupSelected, lineupResolved, lineupOriginMs, lineupPartsChecked} = this.state;
 
     let files_list = (files || []).map((data, i) => {
       if (!data || !data.source_id || !data.file_name) return null;
@@ -1602,6 +1899,161 @@ class Playouts extends Component {
                       <Button size="small" onClick={this.skipForwardCustom}>+ Skip</Button>
                     </div>
                   </div>
+
+                  {/* Lineup import - production's part marks, shifted into this file's timeline */}
+                  {showLineup && (() => {
+                    const hint = lineupResolved && lineupResolved.hint;
+                    const rows = this.lineupPreviewRows();
+                    const importable = rows.filter(r => r.parsed && r.fits && lineupPartsChecked[r.part.id]);
+                    // The splice estimate can sit a shade under lowerMs (it is measured, the bound
+                    // is built from truncated kmedia durations), so allow slack before warning.
+                    const outOfWindow = hint && hint.lowerMs !== null && hint.upperMs !== null &&
+                      (lineupOriginMs < hint.lowerMs - 10000 || lineupOriginMs > hint.upperMs + 10000);
+                    const statusLabel = {
+                      'matched': ['green', 'matched'],
+                      'archive-only': ['grey', 'archive only - no converted source, not playable'],
+                      'not-found': ['grey', 'not in workflow DB']
+                    };
+                    return (
+                      <div style={{ margin: '12px 0', padding: '8px', backgroundColor: '#f4fbf7', borderRadius: '4px', border: '1px solid #b7ddc8' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                          <strong style={{ fontSize: '14px' }}>Lineup</strong>
+                          <span style={{ fontSize: '12px', color: '#666' }}>recording date:</span>
+                          <DatePicker
+                            className="datepickercs"
+                            dateFormat="yyyy-MM-dd"
+                            showYearDropdown showMonthDropdown scrollableYearDropdown
+                            selected={this.state.lineupPickerDate}
+                            onChange={this.changeLineupDate}
+                          />
+                          {lineupLoading && <Icon loading name='spinner' />}
+                        </div>
+
+                        {lineupError && (
+                          <div style={{ padding: '6px', marginBottom: '8px', fontSize: '12px', color: '#912d2b', backgroundColor: '#fff6f6', border: '1px solid #e0b4b4', borderRadius: '4px' }}>
+                            {lineupError}
+                          </div>
+                        )}
+
+                        {lineupLessons && lineupLessons.length === 0 && !lineupError && (
+                          <div style={{ padding: '6px', color: '#888', fontSize: '12px' }}>No lessons for this recording date.</div>
+                        )}
+
+                        {(lineupLessons || []).map(lesson => {
+                          const selected = lineupSelected && lineupSelected.id === lesson.id;
+                          const count = (lesson.parts || []).length;
+                          return (
+                            <div key={lesson.id}
+                                 style={{ padding: '6px', marginBottom: '4px', borderRadius: '4px', cursor: count ? 'pointer' : 'default',
+                                          backgroundColor: selected ? '#e3f2fd' : 'white', border: '1px solid #ddd', opacity: count ? 1 : 0.6 }}
+                                 onClick={() => count && this.selectLineupLesson(lesson)}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontSize: '12px', flex: 1 }} dir="rtl">{lesson.sourceRef}</span>
+                                <Label size='mini'>{count ? `${count} parts` : 'no parts marked yet'}</Label>
+                                <Label size='mini' basic>{lesson.approvalStatus}</Label>
+                                <span style={{ fontSize: '11px', color: '#888' }}>{this.formatTime((lesson.videoDurationSec || 0) * 1000)}</span>
+                              </div>
+                              {selected && lineupResolved && (
+                                <div style={{ marginTop: '6px', fontSize: '11px' }}>
+                                  <Label size='mini' color={(statusLabel[lineupResolved.status] || [])[0]}>
+                                    {(statusLabel[lineupResolved.status] || [])[1]}
+                                  </Label>
+                                  {' '}{lineupResolved.record ? lineupResolved.record.file_name : `tried: ${(lineupResolved.tried || []).join(', ')}`}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {lineupResolved && lineupResolved.status === 'matched' && (
+                          <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #cfe6d9' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: '13px' }}>Origin:</strong>
+                              <Input size='mini' style={{ width: '120px' }} type='number' value={lineupOriginMs}
+                                     onChange={(e, {value}) => this.setState({lineupOriginMs: Number(value) || 0})} />
+                              <span style={{ fontSize: '11px', color: '#666' }}>{this.formatTime(lineupOriginMs, true)}</span>
+                              <Button size='mini' color='teal' onClick={this.setLineupOriginFromPlayer} disabled={!file_data}>Set from player</Button>
+                              <Button size='mini' onClick={this.seekToLineupOrigin} disabled={!file_data}>Seek to origin</Button>
+                              {hint && <Label size='mini' basic>{hint.basis}</Label>}
+                              {hint && hint.lowerMs !== null && (
+                                <span style={{ fontSize: '11px', color: '#666' }}>
+                                  window {this.formatTime(hint.lowerMs)} – {this.formatTime(hint.upperMs)}
+                                  {' '}(slack {Math.round((hint.gapBudgetMs || 0) / 1000)}s)
+                                </span>
+                              )}
+                              {hint && hint.basis === 'unknown' && (
+                                <span style={{ fontSize: '11px', color: '#b58105' }}>no bound available — set the origin by ear</span>
+                              )}
+                            </div>
+                            {outOfWindow && (
+                              <div style={{ marginTop: '4px', fontSize: '11px', color: '#b58105' }}>
+                                Origin is outside the expected window. Importing anyway is allowed.
+                              </div>
+                            )}
+
+                            <div style={{ marginTop: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                              <Table compact='very' size='small' celled>
+                                <Table.Header>
+                                  <Table.Row>
+                                    <Table.HeaderCell />
+                                    <Table.HeaderCell>#</Table.HeaderCell>
+                                    <Table.HeaderCell>lineup in/out</Table.HeaderCell>
+                                    <Table.HeaderCell>in / end hafaka</Table.HeaderCell>
+                                    <Table.HeaderCell>dur</Table.HeaderCell>
+                                    <Table.HeaderCell>opening</Table.HeaderCell>
+                                    <Table.HeaderCell>closing</Table.HeaderCell>
+                                  </Table.Row>
+                                </Table.Header>
+                                <Table.Body>
+                                  {rows.map(r => (
+                                    <Table.Row key={r.part.id} warning={!r.fits || !r.parsed}>
+                                      <Table.Cell collapsing>
+                                        <Checkbox checked={!!lineupPartsChecked[r.part.id] && r.parsed && r.fits}
+                                                  disabled={!r.parsed || !r.fits}
+                                                  onChange={() => this.setState(prev => ({
+                                                    lineupPartsChecked: {...prev.lineupPartsChecked, [r.part.id]: !prev.lineupPartsChecked[r.part.id]}
+                                                  }))} />
+                                      </Table.Cell>
+                                      <Table.Cell collapsing>{r.part.partNumber}</Table.Cell>
+                                      <Table.Cell collapsing style={{ fontSize: '11px' }}>{r.part.startTimecode} → {r.part.endTimecode}</Table.Cell>
+                                      <Table.Cell collapsing style={{ fontSize: '11px' }}>
+                                        {r.parsed
+                                          ? (r.fits ? `${this.formatTime(r.inMs)} → ${this.formatTime(r.outMs)}` : 'falls outside the file')
+                                          : 'unreadable timecode'}
+                                      </Table.Cell>
+                                      <Table.Cell collapsing style={{ fontSize: '11px' }}>{r.parsed ? this.formatTime(r.endMs - r.startMs) : '-'}</Table.Cell>
+                                      <Table.Cell style={{ fontSize: '11px' }} dir="rtl">{(r.part.openingStatement || '').slice(0, 60)}</Table.Cell>
+                                      <Table.Cell style={{ fontSize: '11px' }} dir="rtl">{(r.part.closingStatement || '').slice(0, 60)}</Table.Cell>
+                                    </Table.Row>
+                                  ))}
+                                </Table.Body>
+                              </Table>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
+                              <Button size='small' color='green'
+                                      disabled={importable.length === 0}
+                                      onClick={this.importLineupParts}>
+                                Import {importable.length} part{importable.length === 1 ? '' : 's'}
+                              </Button>
+                              <Button size='small' color='violet'
+                                      disabled={importable.length === 0}
+                                      onClick={this.createPlaylistsPerLineupPart}>
+                                Create {importable.length} playlist{importable.length === 1 ? '' : 's'} (one per part)
+                              </Button>
+                              <span style={{ fontSize: '11px', color: '#666' }}>
+                                named 01, 02, 03 …
+                              </span>
+                            </div>
+                            <div style={{ marginTop: '4px', fontSize: '11px', color: '#666' }}>
+                              Out point is set to the end of the file ({this.formatTime((rows[0] || {}).maxMs)}) on every row;
+                              the part end above becomes End Hafaka.
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                                     {/* IN/OUT Controls - Multiple pairs support */}
                   {file_data && (
@@ -1835,6 +2287,11 @@ class Playouts extends Component {
                           value={find_uid}
                           onChange={(e, { value }) => this.setState({find_uid: value})}
                         ><input /><Button onClick={() => this.findByUID()} size="small">Find</Button></Input>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Button size="small" color={showLineup ? 'teal' : null} onClick={this.toggleLineup}>
+                          Lineup {showLineup ? '▾' : '▸'}
+                        </Button>
                       </Table.Cell>
                     </Table.Row>
                     <Table.Row>

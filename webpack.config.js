@@ -14,6 +14,16 @@ module.exports = {
   devServer: {
     port: '3001',
     compress: true,
+    // Dev-only escape hatch: lineup.kab.info sends no Access-Control-Allow-Origin, so a direct
+    // browser call is blocked. Set REACT_APP_LINEUP_URL=http://localhost:3001/lineup-api in .env
+    // to route through here while testing. Production calls lineup directly and needs the header
+    // on their side (or an equivalent proxy in the deployment nginx) — this block does not ship.
+    proxy: [{
+      context: ['/lineup-api'],
+      target: 'https://lineup.kab.info',
+      changeOrigin: true,
+      pathRewrite: {'^/lineup-api': ''},
+    }],
   },
   devtool: "source-map",
   output: {
