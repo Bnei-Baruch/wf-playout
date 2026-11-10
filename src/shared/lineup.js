@@ -178,8 +178,14 @@ export const resolveWfSource = async (lesson) => {
   const kmFile = kmFiles.find(f => f.id === fileId)
     || kmFiles.find(f => isHebOriginal(f.name))
     || null;
-  const kmName = kmFile && kmFile.name;
+  // The videoLink often names the _hd rendition; its '_hd' tail would defeat parseNP and the stem
+  // join, so parse the name as if it were the plain original.
+  const kmName = kmFile && kmFile.name && kmFile.name.replace(/_hd(\.[A-Za-z0-9]+)$/, '$1');
   const np = parseNP(kmName);
+  const filmDate = (parseKmFileName(kmName) || {}).date
+    || (cu && cu.film_date && String(cu.film_date).slice(0, 10))
+    || ((lesson && lesson.recordingDate) || '').slice(0, 10)
+    || null;
 
   // 1. The modern per-part era, where the workflow line uid is the content-unit uid.
   if (cuUid) {
@@ -204,6 +210,24 @@ export const resolveWfSource = async (lesson) => {
   for (const name of fullFileCandidates(kmName, np)) {
     tried.push(name);
     const found = take(await wfFind(`source/find?key=file_name&value=${name}`));
+    if (found) return {status: 'matched', record: found, kmFile, kmName, np, tried};
+  }
+
+  // 4. Last resort: take the day's full lesson capture from the workflow catalogue by date.
+  //    Prefer the matching lesson number, then n1, then any full capture of that day.
+  if (filmDate) {
+    tried.push(`date=${filmDate} (full lesson)`);
+    const dayFiles = (await wfFind(`source/find?key=date&value=${filmDate}`)).filter(hasConverted);
+    const isFull = (r) => /_lesson(_n\d+)?_full(_n\d+)?$/.test(r.file_name || '');
+    const lessonN = (r) => {
+      const m = (r.file_name || '').match(/_n(\d+)/);
+      return m ? Number(m[1]) : 1;
+    };
+    const wantN = (np && np.n) || 1;
+    const fulls = dayFiles.filter(isFull);
+    const found = fulls.find(r => lessonN(r) === wantN)
+      || fulls.find(r => lessonN(r) === 1)
+      || fulls[0];
     if (found) return {status: 'matched', record: found, kmFile, kmName, np, tried};
   }
 
