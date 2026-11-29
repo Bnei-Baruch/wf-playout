@@ -102,7 +102,7 @@ class CollectionSchedule extends Component {
         getStudySlots(fetchJson, {studyType: form.studyType, collectionId, fromDate: today, toDate: addDays(today, 7)}),
       ]);
       const first = study.slots.find(s => s.state === 'assigned');
-      const unit = first && collection.units.find(u => u.id === first.unitId);
+      const unit = first && collection.units.find(u => u.id === first.unitIds[0]);
       this.setState({
         busy: '',
         info: {
