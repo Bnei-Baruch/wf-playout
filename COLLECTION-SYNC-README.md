@@ -31,6 +31,13 @@ The schedule changes from day to day, so a job on the playout Mac (**shidur@10.6
    - later calendar dates continue in collection order from the last assigned lesson;
    - before the study service has assigned anything, the order starts from the operator's
      **start lesson #**.
+   - a date the study service gives several lessons (`lesson_link` plus `custom_links` into the
+     collection, e.g. "שיעור שני") gets one playlist with one part per lesson, in collection order;
+   - on projected dates a **short lesson** (under `shortLessonMin`, default 25 min) shares a
+     playlist with a neighbour **from the same parasha** (taken from the unit's Hebrew name,
+     `פרשת …`): part 2 after the lesson before it, or, if it would open a date, with the next
+     lesson as part 2. At most two parts per playlist. With no same-parasha neighbour it airs on
+     its own date.
 3. Finds each lesson in the workflow DB.
    - A lesson that isn't there yet is reported as **missing** and retried on the next run.
    - Later lessons are not shifted, so the order still matches the study service.
@@ -81,7 +88,8 @@ Mac from `~/Projects/wf-playout`.
 ```bash
 # Create or update a schedule, then sync it now
 node scripts/collection-sync.mjs --save --collection l3SN6LvG --start 314 --prefix n2 --days 4
-#   optional: --type zohar_lesson  --title "Zohar Lesson"  --from YYYY-MM-DD  --autoplay / --no-autoplay
+#   optional: --type zohar_lesson  --title "Zohar Lesson"  --from YYYY-MM-DD  --short-min 25
+#             --autoplay / --no-autoplay
 
 node scripts/collection-sync.mjs --list                 # saved schedules and their last sync
 node scripts/collection-sync.mjs --delete l3SN6LvG-zohar_lesson   # stop syncing (playlists stay)

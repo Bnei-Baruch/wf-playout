@@ -10,7 +10,8 @@
 //   node scripts/collection-sync.mjs --key KEY          one schedule only
 //   node scripts/collection-sync.mjs --list             show saved schedules and their last sync
 //   node scripts/collection-sync.mjs --save --collection l3SN6LvG --start 314 [--prefix n2]
-//        [--days 4] [--type zohar_lesson] [--title "Zohar Lesson"] [--from YYYY-MM-DD] [--autoplay]
+//        [--days 4] [--type zohar_lesson] [--title "Zohar Lesson"] [--from YYYY-MM-DD] [--short-min 25]
+//        [--autoplay]
 //                                                       create or update a schedule, then sync it
 //   node scripts/collection-sync.mjs --delete KEY       remove a schedule (its playlists stay)
 //   node scripts/collection-sync.mjs --collection ... --start ...   preview without saving (dry run)
@@ -156,6 +157,7 @@ const scheduleFromArgs = (existing) => {
     namePrefix: arg('--prefix') || (existing && existing.namePrefix) || DEFAULT_SCHEDULE.namePrefix,
     lookaheadDays: Number(arg('--days')) || (existing && existing.lookaheadDays) || DEFAULT_SCHEDULE.lookaheadDays,
     autoplay: has('--autoplay') ? true : has('--no-autoplay') ? false : !!(existing && existing.autoplay),
+    shortLessonMin: Number(arg('--short-min')) || (existing && existing.shortLessonMin) || DEFAULT_SCHEDULE.shortLessonMin,
     startLesson: start,
     startDate: arg('--from') || (existing && existing.startDate) || israelToday(),
   };
