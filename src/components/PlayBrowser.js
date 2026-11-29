@@ -36,6 +36,7 @@ import {
   resolveLesson
 } from "../shared/lineup";
 import {buildHlsPath} from "../shared/hls-path";
+import CollectionSchedule from "./CollectionSchedule";
 
 
 class Playouts extends Component {
@@ -96,6 +97,8 @@ class Playouts extends Component {
     // Lineup import. lineupOriginMs is where the published file the production team marked
     // against starts inside the workflow file loaded in the player — see shared/lineup.js.
     showLineup: false,
+    // Collection schedules - see components/CollectionSchedule.js and shared/collection-core.mjs.
+    showCollection: false,
     lineupDate: new Date().toLocaleDateString('sv'),
     lineupPickerDate: new Date(),
     lineupLessons: null,    // null = not fetched yet, [] = fetched and empty
@@ -2055,6 +2058,12 @@ class Playouts extends Component {
                     );
                   })()}
 
+                  {this.state.showCollection && (
+                    <CollectionSchedule
+                      onPlaylistsChanged={() => getData('shidur/playlist', playlist_db => this.setState({playlist_db}))}
+                    />
+                  )}
+
                                     {/* IN/OUT Controls - Multiple pairs support */}
                   {file_data && (
                     <div style={{ margin: '12px 0', padding: '8px', textAlign: 'center', backgroundColor: '#f0f8ff', borderRadius: '4px', border: '1px solid #b0d4f1' }}>
@@ -2291,6 +2300,10 @@ class Playouts extends Component {
                       <Table.Cell>
                         <Button size="small" color={showLineup ? 'teal' : null} onClick={this.toggleLineup}>
                           Lineup {showLineup ? '▾' : '▸'}
+                        </Button>
+                        <Button size="small" color={this.state.showCollection ? 'teal' : null}
+                                onClick={() => this.setState({showCollection: !this.state.showCollection})}>
+                          Collection {this.state.showCollection ? '▾' : '▸'}
                         </Button>
                       </Table.Cell>
                     </Table.Row>

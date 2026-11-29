@@ -5,7 +5,8 @@
   "scripts": {
     "start": "webpack-dev-server --mode=development --no-open --hot",
     "build": "webpack --mode=production",
-    "deploy": "webpack --mode=production && scripts/deploy.sh"
+    "deploy": "webpack --mode=production && scripts/deploy.sh",
+    "collection-sync": "node scripts/collection-sync.mjs"
   },
   "dependencies": {
     "@babel/runtime": "^7.24.8",

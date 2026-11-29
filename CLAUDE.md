@@ -4,15 +4,33 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repo location
 
-The git repo and `package.json` live in the **nested** `wf-playout/wf-playout/` directory, not in the outer `~/Projects/wf-playout/`. Run all commands from the nested directory.
+Run all commands from the directory that holds `package.json` and `.git`. In some checkouts that is a nested `wf-playout/wf-playout/`; in others it is `~/Projects/wf-playout/` itself.
 
 ## Commands
 
 ```bash
-npm start          # webpack-dev-server on http://localhost:3001 (hot reload, no auto-open)
-npm run build      # production build → build/
-npm run deploy     # production build + scripts/deploy.sh — NOTE: scripts/ does not exist in the repo
+npm start                 # webpack-dev-server on http://localhost:3001 (hot reload, no auto-open)
+npm run build             # production build → build/
+npm run collection-sync   # twice-a-day collection playlist sync (Node, see COLLECTION-SYNC-README.md)
+npm run deploy            # production build + scripts/deploy.sh. NOTE: deploy.sh does not exist; use the rsync below
 ```
+
+### Production
+
+Everything is static files on nginx 1.28 at **10.66.1.133**:
+
+| URL | Folder | App |
+|---|---|---|
+| `https://playout.bbdomain.org/edit/` | `/usr/share/nginx/html/playout/edit/` | **PlayBrowser**, the playlist editor (this app as built today) |
+| `https://playout.bbdomain.org/` | `/usr/share/nginx/html/playout/` | **PlayOut**, the MQTT start/stop controller: an old build from `8f870279` (2025-03), when `App.js` mounted `PlayOut` |
+
+Deploy the editor with:
+
+```bash
+npm run build && rsync -av --progress build/* root@10.66.1.133:/usr/share/nginx/html/playout/edit/
+```
+
+`/api/*` on that host is proxied to a Go service on :8080, which has no `/api/playlist/generate` route.
 
 There is no test runner, linter, or formatter configured. The only "test" is a manual shell script against the VOD server:
 
@@ -95,6 +113,18 @@ While `editingPlaylistIndex` is set, the component-level `inpoint`/`outpoint`/`e
 ### vod-server.js
 
 [vod-server.js](vod-server.js) is a standalone Express service that is **not part of the webpack build** and has no entry in `package.json` dependencies — it is copied to the VOD machine and run there (`npm install express`, then PM2/systemd). It, along with `test-vod.sh`, `test_1.json` and `VOD-SERVER-README.md`, is listed in `.gitignore`, so those files are untracked locally. See [VOD-SERVER-README.md](VOD-SERVER-README.md) for deployment.
+
+### Collection sync
+
+[src/shared/collection-core.mjs](src/shared/collection-core.mjs) keeps one playlist per recorded-lesson slot (e.g. Zohar, `YYYY-MM-DD_zohar`) filled from a kabbalahmedia collection.
+
+- **Shared code.** The same module runs in the browser ([CollectionSchedule.js](src/components/CollectionSchedule.js), the **Collection ▸** panel: preview and sync once) and in Node ([scripts/collection-sync.mjs](scripts/collection-sync.mjs), launchd at 06:00 and 15:00 on shidur@10.66.1.82). That is why it imports nothing: no `tools.js` (DefinePlugin env), and all I/O goes through injected deps. Keep it that way.
+- **Which lesson plays.** The study service (`study.kli.one`, `type: zohar_lesson`, parts' `lesson_link`) is authoritative but publishes only ~1–2 days ahead. Later calendar dates (`events.kli.one`) get *projected* lessons in collection order.
+- **Ownership.** Playlists the sync writes carry `sync: {key, fingerprint}`. `savePlaylist` drops unknown top-level keys, so a manual save removes the marker, and the sync then treats that playlist as edited and never touches it.
+- **State.** Playlists go to JSDB `shidur/playlist`, which lesson-controller (Daily-rerun-playout) on the Mac polls every 30 s. Schedules (`aired` / `planned` / `lastSync`) live in `/opt/backup/state/collection_schedule.json` on the Mac, because JSDB silently drops anything outside `shidur/playlist`. The browser panel only previews, runs a one-off sync, and shows the `--save` command.
+- **Independence.** The feature does not use `lineup.js`.
+
+See [COLLECTION-SYNC-README.md](COLLECTION-SYNC-README.md).
 
 ## Conventions
 
