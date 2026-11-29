@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Twice-a-day collection sync (see COLLECTION-SYNC-README.md).
+  Install on the sync host (shidur@10.66.1.82, system timezone Asia/Jerusalem):
+    cp scripts/org.bb.collection-sync.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/org.bb.collection-sync.plist
+  Paths below assume the code is at ~/Projects/wf-playout and Node is the official standalone
+  build unpacked at ~/opt/node. Not Homebrew: lesson-controller links Homebrew's GStreamer/GLib,
+  and a brew install can upgrade those shared libraries underneath it.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key> <string>org.bb.collection-sync</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/shidur/opt/node/bin/node</string>
+    <string>/Users/shidur/Projects/wf-playout/scripts/collection-sync.mjs</string>
+  </array>
+
+  <key>WorkingDirectory</key><string>/Users/shidur/Projects/wf-playout</string>
+
+  <!-- 06:00 and 15:00 local (Israel) time: both well before the 17:30 Zohar slot. -->
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key><integer>6</integer>
+      <key>Minute</key><integer>0</integer>
+    </dict>
+    <dict>
+      <key>Hour</key><integer>15</integer>
+      <key>Minute</key><integer>0</integer>
+    </dict>
+  </array>
+
+  <key>StandardOutPath</key><string>/Users/shidur/Library/Logs/collection-sync.log</string>
+  <key>StandardErrorPath</key><string>/Users/shidur/Library/Logs/collection-sync.log</string>
+
+  <key>KeepAlive</key><false/>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/Users/shidur/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>
