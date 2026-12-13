@@ -691,7 +691,7 @@ class Playouts extends Component {
     }
     console.log(":: Lineup resolved: ", resolved);
     const lineupPartsChecked = {};
-    (lesson.parts || []).forEach(p => { lineupPartsChecked[p.id] = true; });
+    this.lineupPartsOf(lesson).forEach(p => { lineupPartsChecked[p.id] = true; });
     this.setState({
       lineupResolved: resolved,
       lineupOriginMs: (resolved.hint && resolved.hint.originMs) || 0,
@@ -720,18 +720,30 @@ class Playouts extends Component {
     this.jumpPoint(this.state.lineupOriginMs || 0);
   };
 
+  // A lesson production has not split yet still airs whole: stand in a single part covering the
+  // entire published file, so preview, import and one-playlist-per-part all work unchanged.
+  lineupPartsOf = (lesson) => {
+    const parts = (lesson && lesson.parts) || [];
+    if (parts.length) return parts;
+    return [{id: `whole-${lesson && lesson.id}`, partNumber: 1, whole: true,
+             openingStatement: null, closingStatement: null}];
+  };
+
   // Part timecodes shifted into the loaded file's timeline. Recomputed on every origin change so
   // the operator sees where each part will land before importing anything.
   lineupPreviewRows = () => {
     const {lineupSelected, lineupResolved, lineupOriginMs} = this.state;
     if (!lineupSelected || !lineupResolved || lineupResolved.status !== 'matched') return [];
     const maxMs = Math.floor((Number(lineupResolved.record.source.converted.duration) || 0) * 1000);
-    return (lineupSelected.parts || [])
+    return this.lineupPartsOf(lineupSelected)
       .slice()
       .sort((a, b) => (a.partNumber || 0) - (b.partNumber || 0))
       .map(part => {
-        const startMs = parseTimecode(part.startTimecode);
-        const endMs = parseTimecode(part.endTimecode);
+        // Whole lesson: the published file's own length, else whatever of the file follows the origin.
+        const wholeMs = Math.floor(Number(lineupSelected.videoDurationSec) || 0) * 1000
+          || Math.max(0, maxMs - lineupOriginMs);
+        const startMs = part.whole ? 0 : parseTimecode(part.startTimecode);
+        const endMs = part.whole ? Math.min(wholeMs, maxMs - lineupOriginMs) : parseTimecode(part.endTimecode);
         const parsed = startMs !== null && endMs !== null && endMs > startMs;
         const inMs = parsed ? startMs + lineupOriginMs : null;
         const outMs = parsed ? endMs + lineupOriginMs : null;
@@ -1947,12 +1959,12 @@ class Playouts extends Component {
                           const count = (lesson.parts || []).length;
                           return (
                             <div key={lesson.id}
-                                 style={{ padding: '6px', marginBottom: '4px', borderRadius: '4px', cursor: count ? 'pointer' : 'default',
-                                          backgroundColor: selected ? '#e3f2fd' : 'white', border: '1px solid #ddd', opacity: count ? 1 : 0.6 }}
-                                 onClick={() => count && this.selectLineupLesson(lesson)}>
+                                 style={{ padding: '6px', marginBottom: '4px', borderRadius: '4px', cursor: 'pointer',
+                                          backgroundColor: selected ? '#e3f2fd' : 'white', border: '1px solid #ddd' }}
+                                 onClick={() => this.selectLineupLesson(lesson)}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 <span style={{ fontSize: '12px', flex: 1 }} dir="rtl">{lesson.sourceRef}</span>
-                                <Label size='mini'>{count ? `${count} parts` : 'no parts marked yet'}</Label>
+                                <Label size='mini'>{count ? `${count} parts` : 'no parts marked - whole lesson'}</Label>
                                 <Label size='mini' basic>{lesson.approvalStatus}</Label>
                                 <span style={{ fontSize: '11px', color: '#888' }}>{this.formatTime((lesson.videoDurationSec || 0) * 1000)}</span>
                               </div>
@@ -2018,7 +2030,9 @@ class Playouts extends Component {
                                                   }))} />
                                       </Table.Cell>
                                       <Table.Cell collapsing>{r.part.partNumber}</Table.Cell>
-                                      <Table.Cell collapsing style={{ fontSize: '11px' }}>{r.part.startTimecode} → {r.part.endTimecode}</Table.Cell>
+                                      <Table.Cell collapsing style={{ fontSize: '11px' }}>
+                                        {r.part.whole ? `whole lesson ${this.formatTime(r.startMs)} → ${this.formatTime(r.endMs)}` : `${r.part.startTimecode} → ${r.part.endTimecode}`}
+                                      </Table.Cell>
                                       <Table.Cell collapsing style={{ fontSize: '11px' }}>
                                         {r.parsed
                                           ? (r.fits ? `${this.formatTime(r.inMs)} → ${this.formatTime(r.outMs)}` : 'falls outside the file')
