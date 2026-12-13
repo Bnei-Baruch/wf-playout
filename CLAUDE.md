@@ -12,6 +12,7 @@ Run all commands from the directory that holds `package.json` and `.git`. In som
 npm start                 # webpack-dev-server on http://localhost:3001 (hot reload, no auto-open)
 npm run build             # production build → build/
 npm run collection-sync   # twice-a-day collection playlist sync (Node, see COLLECTION-SYNC-README.md)
+npm run lineup-playlists  # hourly lineup -> 01, 02 ... playlists job (Node, see LINEUP-PLAYLISTS-README.md)
 npm run deploy            # production build + scripts/deploy.sh. NOTE: deploy.sh does not exist; use the rsync below
 ```
 
@@ -125,6 +126,21 @@ While `editingPlaylistIndex` is set, the component-level `inpoint`/`outpoint`/`e
 - **Independence.** The feature does not use `lineup.js`.
 
 See [COLLECTION-SYNC-README.md](COLLECTION-SYNC-README.md).
+
+### Lineup playlists
+
+[src/shared/lineup-playlist-core.mjs](src/shared/lineup-playlist-core.mjs) + [scripts/lineup-playlists.mjs](scripts/lineup-playlists.mjs) (launchd hourly on shidur@10.66.1.82) build the day's playout playlists from `lineup.kab.info/api/lineup/{Sunday}`:
+
+- **Which lessons.** Only `recorded_lesson` slots, recorded after 2009-01-25.
+- **Grouping.** Back-to-back slots become one playlist; any other slot between them starts a new one.
+- **Names.** Staged as `YYYY-MM-DD_NN`; once the previous session ends, promoted to `NN` (what playout and Companion read).
+- **Files.** Each lesson needs its `mlt_s_` part file in wfdb; a missing one is requested from partcut (`10.66.1.86:8091`, `POST /lesson`) and the job is followed.
+- **Email.** Status mail goes out through Gmail via the system `curl` (`scripts/lib/mail.mjs`).
+- **State.** `/opt/backup/state/lineup_playlists.json` on the Mac.
+
+**Out point = end_hafaka = part end.** Playout plays in → out, and lesson-controller's `:8788/api/playlists` totals `out − in` and ignores `end_hafaka`. Companion's `muklatDurJson` reads that API for `01`–`12` and `<date>_n1/_n2`. The editor's lineup import (`buildLineupRows`) follows the same rule.
+
+`lineup.js` re-exports its pure helpers (`parseTimecode`, `cuUidFromKmPageLink`, `filePathOf`) from the core. `hls-path.js` imports `./keyframes.js` with its extension so Node can load it. Both runners share `scripts/lib/runner-io.mjs`. See [LINEUP-PLAYLISTS-README.md](LINEUP-PLAYLISTS-README.md).
 
 ## Conventions
 

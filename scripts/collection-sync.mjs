@@ -19,32 +19,18 @@
 // Exit code: 0 ok (conflicts and missing lessons are reported, not errors), 1 if a schedule
 // failed, 2 on bad usage or setup.
 
-import {readFileSync, writeFileSync, renameSync, existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {
   runSync, recordFailure, scheduleKey, collectionIdFromInput, israelToday,
   DEFAULT_SCHEDULE, SCHEDULE_FILE,
 } from '../src/shared/collection-core.mjs';
+import {loadEnv, makeHeaders, makeFetchJson, makeJsdb, readJsonFile, writeJsonFile} from './lib/runner-io.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const has = (name) => args.includes(name);
 const arg = (name) => (has(name) ? args[args.indexOf(name) + 1] : null);
-
-// Minimal .env reader: KEY=VALUE lines, '#' and '//' comments. Avoids needing node_modules on the
-// sync host just for dotenv.
-const loadEnv = (file) => {
-  if (!existsSync(file)) return {};
-  const env = {};
-  readFileSync(file, 'utf8').split(/\r?\n/).forEach(line => {
-    const t = line.trim();
-    if (!t || t.startsWith('#') || t.startsWith('//')) return;
-    const i = t.indexOf('=');
-    if (i > 0) env[t.slice(0, i).trim()] = t.slice(i + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
-  });
-  return env;
-};
 
 const env = {...loadEnv(path.join(here, '..', '.env')), ...process.env};
 const JSDB = env.REACT_APP_JSDB_STATE;
@@ -55,52 +41,14 @@ if (!JSDB || !WF) {
   process.exit(2);
 }
 
-const TIMEOUT_MS = 60000;
-// study.kli.one answers 403 to some default client user agents.
-const HEADERS = {'User-Agent': 'Mozilla/5.0 (wf-playout collection-sync)', 'Accept': 'application/json'};
-
-const fetchJson = async (url) => {
-  const r = await fetch(url, {headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS)});
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r.json();
-};
-
-const jsdb = {
-  get: async (p) => {
-    const r = await fetch(`${JSDB}/${p}`, {headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS)});
-    if (r.status === 404) return null;
-    if (!r.ok) throw new Error(`jsdb get ${p}: ${r.status}`);
-    return r.json();
-  },
-  put: async (p, data) => {
-    const r = await fetch(`${JSDB}/${p}`, {
-      method: 'PUT', headers: {...HEADERS, 'Content-Type': 'application/json'},
-      body: JSON.stringify(data), signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!r.ok) throw new Error(`jsdb put ${p}: ${r.status}`);
-  },
-  del: async (p) => {
-    const r = await fetch(`${JSDB}/${p}`, {method: 'DELETE', headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS)});
-    if (!r.ok && r.status !== 404) throw new Error(`jsdb delete ${p}: ${r.status}`);
-  },
-};
+const HEADERS = makeHeaders('collection-sync');
+const fetchJson = makeFetchJson(HEADERS);
+const jsdb = makeJsdb(JSDB, HEADERS);
 
 // ---------------------------------------------------------------------------- schedule file
 
-const readStore = () => {
-  if (!existsSync(STORE)) return {};
-  const text = readFileSync(STORE, 'utf8');
-  if (!text.trim()) return {};
-  const data = JSON.parse(text);   // a corrupt file must stop the run, not be overwritten
-  return data && typeof data === 'object' ? data : {};
-};
-
-// Write-then-rename so a crash never leaves a half-written file.
-const writeStore = (data) => {
-  const tmp = `${STORE}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  renameSync(tmp, STORE);
-};
+const readStore = () => readJsonFile(STORE);
+const writeStore = (data) => writeJsonFile(STORE, data);
 
 const saveSchedule = async (schedule) => {
   const all = readStore();

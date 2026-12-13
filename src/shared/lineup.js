@@ -11,6 +11,11 @@
 // parts of the _full era, and kmedia's content-unit `properties` is null. It has to be set by hand.
 
 import {getWorkflowData, LINEUP_URL} from "./tools";
+// Shared with the lineup-playlists job (scripts/lineup-playlists.mjs), so both read timecodes and
+// workflow records the same way.
+import {parseTimecode, cuUidFromKmPageLink, hasConverted, filePathOf} from "./lineup-playlist-core.mjs";
+
+export {parseTimecode, cuUidFromKmPageLink, filePathOf};
 
 // Not env-driven: DefinePlugin only substitutes keys present in .env, so a missing key would
 // compile into request URLs as the literal "undefined". Same reasoning as SRC_HLS_URL.
@@ -46,18 +51,6 @@ const kmGet = (path) => fetch(`${KMEDIA_BACKEND}/${path}`)
 
 // ---------------------------------------------------------------------------- pure helpers
 
-// '0:46:04' / '01:46:04' -> ms. Null for anything else — a bad timecode must not silently
-// become the top of the file.
-export const parseTimecode = (tc) => {
-  if (typeof tc !== 'string') return null;
-  const m = tc.trim().match(/^(\d+):([0-5]\d):([0-5]\d)$/);
-  if (!m) return null;
-  return ((Number(m[1]) * 3600) + (Number(m[2]) * 60) + Number(m[3])) * 1000;
-};
-
-export const cuUidFromKmPageLink = (link) =>
-  (typeof link === 'string' ? (link.match(/\/cu\/([A-Za-z0-9_-]+)/) || [])[1] : undefined) || null;
-
 export const kmFileIdFromVideoLink = (link) => {
   if (typeof link !== 'string') return null;
   const tail = link.split('?')[0].split('/').filter(Boolean).pop();
@@ -87,11 +80,7 @@ const parseKmFileName = (name) => {
 const isHebOriginal = (name) =>
   /^heb_o_.*\.mp4$/.test(name || '') && !/_hd\.mp4$/.test(name || '');
 
-const hasConverted = (r) => !!(r && r.source && r.source.converted && r.source.converted.filename);
 const isArchiveOnly = (r) => !!(r && r.source && !hasConverted(r) && r.source.trimmed);
-
-export const filePathOf = (record) =>
-  record.source.converted.filename.split('/backup/files/sources/')[1] || null;
 
 // The full file is a concatenation of the capture ranges in inpoints/outpoints. Their lengths are
 // the segments of its own timeline; the first splice is reliably the p0/p1 boundary.

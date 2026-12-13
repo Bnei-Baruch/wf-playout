@@ -6,7 +6,8 @@
     "start": "webpack-dev-server --mode=development --no-open --hot",
     "build": "webpack --mode=production",
     "deploy": "webpack --mode=production && scripts/deploy.sh",
-    "collection-sync": "node scripts/collection-sync.mjs"
+    "collection-sync": "node scripts/collection-sync.mjs",
+    "lineup-playlists": "node scripts/lineup-playlists.mjs"
   },
   "dependencies": {
     "@babel/runtime": "^7.24.8",

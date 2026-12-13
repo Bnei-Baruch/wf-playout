@@ -5,7 +5,8 @@
 // PlayBrowser.js still builds this inline in ~9 places. New code uses these helpers instead of
 // adding a tenth copy; folding the existing sites in is a mechanical follow-up.
 
-import {SRC_HLS_URL} from "./keyframes";
+// Explicit extension: the lineup-playlists job loads this file in Node, which needs it.
+import {SRC_HLS_URL} from "./keyframes.js";
 
 export const buildShiftSegment = (shiftAudio, shiftVideo) => {
   const a = Number(shiftAudio) || 0;

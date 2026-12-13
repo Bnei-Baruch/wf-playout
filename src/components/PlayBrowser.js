@@ -778,9 +778,10 @@ class Playouts extends Component {
         // Snap against the part's own end, not the file end, so the guard in snapPairIn can still
         // refuse to push an in point past the content of a short part.
         const inMs = this.snapPairIn(r.inMs, partEndMs, times);
-        // The clip always runs to the end of the file; end_hafaka is the production cue marking
-        // where the part itself finishes, and is what savePlaylist totals on.
-        const outMs = r.maxMs;
+        // The clip stops where the part ends. Playout plays in -> out, and lesson-controller's
+        // /api/playlists (which Companion displays) totals out - in and ignores end_hafaka, so an
+        // out point at the end of the file would air everything after the part.
+        const outMs = partEndMs;
         return {
           delta: inMs - r.inMs,
           row: {
@@ -2063,8 +2064,7 @@ class Playouts extends Component {
                               </span>
                             </div>
                             <div style={{ marginTop: '4px', fontSize: '11px', color: '#666' }}>
-                              Out point is set to the end of the file ({this.formatTime((rows[0] || {}).maxMs)}) on every row;
-                              the part end above becomes End Hafaka.
+                              Each row's out point and End Hafaka are set to the part end above, so playout stops there.
                             </div>
                           </div>
                         )}

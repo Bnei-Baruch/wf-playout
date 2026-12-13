@@ -99,6 +99,29 @@ REACT_APP_DECODER_TEST=
 REACT_APP_STUN_SRV_GXY=
 ```
 
+## Lineup Playlists Job (playout Mac only)
+
+Read only by `scripts/lineup-playlists.mjs` (see `LINEUP-PLAYLISTS-README.md`). They are not
+`REACT_APP_` variables, so webpack never puts them in the browser bundle. Keep the token and the app
+password only in the Mac's `.env`.
+
+```bash
+# partcut lesson API: creates a missing mlt_s part file
+PARTCUT_URL=http://10.66.1.86:8091
+PARTCUT_TOKEN=                       # contents of /opt/filer/parts/.api_token on 10.66.1.86
+
+# Status emails, sent through Gmail with an app password
+GMAIL_USER=                          # the sending Gmail address
+GMAIL_APP_PASSWORD=                  # a Google app password, not the account password
+NOTIFY_TO=alexm@kab.co.il            # comma-separated recipients
+
+# Optional overrides
+LINEUP_PLAYLISTS_FILE=/opt/backup/state/lineup_playlists.json
+LINEUP_API_URL=https://lineup.kab.info
+```
+
+The job also uses `REACT_APP_JSDB_STATE` and `REACT_APP_JSRP_BACKEND`.
+
 ## Example `.env` File
 
 ```bash
