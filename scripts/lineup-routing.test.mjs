@@ -7,7 +7,7 @@ import path from 'node:path';
 
 process.removeAllListeners('warning');
 const core = await import('../src/shared/lineup-routing-core.mjs');
-const {fitFilters, prefixFor, routingName, weekdayNumber, findWeekdayFolder, isLessonFile, pickPublished, runLineupRouting} = core;
+const {parseIdet, deinterlaceFilter, fitFilters, prefixFor, routingName, weekdayNumber, findWeekdayFolder, isLessonFile, pickPublished, runLineupRouting} = core;
 
 test('prefixFor', () => {
   assert.equal(prefixFor({sourceRef: 'רב"ש ב\' עמ\' 1468, אגרת כ"ח'}).prefix, 'RAV');
@@ -23,6 +23,14 @@ test('fitFilters keeps the aspect ratio and pads instead of stretching', () => {
   assert.match(pal43[0], /dar/);
   assert.equal(pal43[1], 'pad=1920:1080:(ow-iw)/2:(oh-ih)/2');
   assert.deepEqual(fitFilters({width: 1920, height: 1080, sample_aspect_ratio: '1:1'}), []);
+});
+
+test('interlacing is detected from the frames, not only the flag', () => {
+  const flagged = {field_order: 'progressive'};
+  const counts = parseIdet('[idet] Multi frame detection: TFF:     0 BFF:     0 Progressive:     0 Undetermined: 0\n' +
+    '[idet] Multi frame detection: TFF:   751 BFF:     0 Progressive:     0 Undetermined:     0');
+  assert.equal(deinterlaceFilter(flagged, counts), 'bwdif=mode=send_frame:parity=tff:deint=all');
+  assert.equal(deinterlaceFilter(flagged, {tff: 0, bff: 0, progressive: 2214}), null);
 });
 
 test('routingName keeps the version and part suffixes', () => {

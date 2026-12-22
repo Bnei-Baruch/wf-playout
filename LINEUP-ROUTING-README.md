@@ -24,7 +24,8 @@ folder, ahead of their broadcast. Until now Natasha did this by hand.
    the state file by path, size and mtime; a read that ends short or stalls for 2 minutes is reported and retried next hour, never cached.
 3. **Conversion.** H.265 Main (`hvc1`), 1920×1080, 25p progressive, ~8 Mb/s, with AAC stereo
    48 kHz audio (192 kb/s), in an MP4. It must be **8-bit 4:2:0**: the playout video card cannot pass
-   4:2:2 through. Interlaced sources are deinterlaced, other sizes scaled to fit without stretching (4:3 gets black bars on the sides). The file is written
+   4:2:2 through. Interlaced sources are deinterlaced (detected from the frames with
+   `idet`, because old files are often flagged progressive), other sizes scaled to fit without stretching (4:3 gets black bars on the sides). The file is written
    as a hidden `.…partial` and renamed into place after its duration is checked against the source.
 4. **The name and folder.**
    `<routing>/SHIUR-BOKER/<n>_<weekday>/<PREFIX>_<parent name without heb_o_rav_>.mp4`, where

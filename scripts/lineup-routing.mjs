@@ -188,6 +188,18 @@ const probe = async (file) => {
   try { return JSON.parse(r.out); } catch (ex) { return null; }
 };
 
+// idet over three stretches of 30 s.
+const detectFields = async (src, seconds) => {
+  const counts = {tff: 0, bff: 0, progressive: 0};
+  for (const at of [0.1, 0.5, 0.8]) {
+    const r = await run(FFMPEG, ['-nostdin', '-hide_banner', '-ss', String(Math.floor(seconds * at)), '-i', src,
+      '-map', '0:v:0', '-frames:v', '750', '-vf', 'idet', '-f', 'null', '-']);
+    if (r.code !== 0) return null;
+    core.parseIdet(r.err, counts);
+  }
+  return counts;
+};
+
 // H.265 (Main, 8-bit 4:2:0), 1080p25, AAC stereo 48 kHz, in an MP4. Written to a hidden .partial file and renamed into place.
 const convert = async (src, dest) => {
   const info = await probe(src);
@@ -196,7 +208,10 @@ const convert = async (src, dest) => {
   const a = (info.streams || []).find(s => s.codec_type === 'audio');
   if (!v) return {ok: false, error: 'no video stream'};
   const filters = [];
-  if (v.field_order && !['progressive', 'unknown'].includes(v.field_order)) filters.push('yadif=0');
+  const fields = await detectFields(src, Number(info.format && info.format.duration) || 0);
+  if (!fields) return {ok: false, error: 'interlace detection failed'};
+  const deinterlace = core.deinterlaceFilter(v, fields);
+  if (deinterlace) filters.push(deinterlace);
   filters.push(...core.fitFilters(v));
   const tmp = path.join(path.dirname(dest), `.${path.basename(dest)}.partial`);
   const argv = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', src,

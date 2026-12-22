@@ -463,3 +463,24 @@ export const fitFilters = (v) => {
     'setsar=1',
   ];
 };
+
+// Old SD masters are often interlaced pictures in a file flagged progressive, so the flag is not
+// enough: the frames are measured with ffmpeg's idet filter. parseIdet adds its totals to `counts`.
+export const parseIdet = (text, counts = {tff: 0, bff: 0, progressive: 0}) => {
+  const re = /Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)/g;
+  for (const m of String(text || '').matchAll(re)) {
+    counts.tff += Number(m[1]);
+    counts.bff += Number(m[2]);
+    counts.progressive += Number(m[3]);
+  }
+  return counts;
+};
+
+// The deinterlace filter for a video stream (25i -> 25p), or null. It goes before any scaling.
+export const deinterlaceFilter = (v, {tff, bff, progressive}) => {
+  const measured = tff + bff > 0.3 * (tff + bff + progressive);
+  const flagged = !!v.field_order && !['progressive', 'unknown'].includes(v.field_order);
+  if (!measured && !flagged) return null;
+  const parity = measured ? (tff >= bff ? 'tff' : 'bff') : 'auto';
+  return `bwdif=mode=send_frame:parity=${parity}:deint=all`;
+};
