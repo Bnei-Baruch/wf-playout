@@ -13,6 +13,8 @@ npm start                 # webpack-dev-server on http://localhost:3001 (hot rel
 npm run build             # production build → build/
 npm run collection-sync   # twice-a-day collection playlist sync (Node, see COLLECTION-SYNC-README.md)
 npm run lineup-playlists  # hourly lineup -> 01, 02 ... playlists job (Node, see LINEUP-PLAYLISTS-README.md)
+npm run lineup-routing    # hourly: old lineup lessons -> PlayDeck routing folder (Node, see LINEUP-ROUTING-README.md)
+npm run test:lineup-routing  # node:test for the routing logic, all I/O faked
 npm run deploy            # production build + scripts/deploy.sh. NOTE: deploy.sh does not exist; use the rsync below
 ```
 
@@ -148,3 +150,7 @@ See [COLLECTION-SYNC-README.md](COLLECTION-SYNC-README.md).
 - User-facing errors from the generate flow are raw `alert()` dialogs.
 - Component-scoped CSS overrides are injected as inline `<style>` blocks inside `render()` (e.g. the upward-opening dropdown rules) alongside `App.css`/`index.css`.
 - Hebrew-derived domain terms appear untranslated in code: `sadna` (workshop segments exported to Companion), `end_hafaka` (production end point, distinct from `outpoint`).
+
+### Lineup routing
+
+[src/shared/lineup-routing-core.mjs](src/shared/lineup-routing-core.mjs) + [scripts/lineup-routing.mjs](scripts/lineup-routing.mjs) (launchd hourly on shidur@10.66.1.82) handle the lessons lineup-playlists skips (recorded on or before 2009-01-25): unit → published file in MDB → its parent → found in the backup share by name and sha1 → H.265 MP4 → `<ROUTING_ROOT>/SHIUR-BOKER/<n>_<weekday>/<PREFIX>_<name>.mp4`. Prefixes `RAV`/`TAS`/`RABASH`/`SIHOT` are read by the lesson lineup, so keep them exact. It removes only files named like lesson files, never the numbered clips. Tests: `node --test scripts/lineup-routing.test.mjs`. See [LINEUP-ROUTING-README.md](LINEUP-ROUTING-README.md).

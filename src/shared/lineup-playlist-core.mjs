@@ -121,6 +121,9 @@ export const planDays = (weeks) => {
       const date = addDays(weekStart, Number(d.dayOfWeek) || 0);
       const start = normHm(d.broadcastStartTime);
       const end = normHm(d.broadcastEndTime);
+      // The lineup keeps placeholder sessions (e.g. Saturday's sessionIndex 1) with no times and
+      // no slots. Left in, one would sort first at 00:00 and move the day's promotion deadline.
+      if (!start && !(d.slots || []).length) return;
       const startAt = israelLocalToDate(date, start || '00:00');
       let endAt = end ? israelLocalToDate(date, end) : new Date(startAt.getTime() + DEFAULT_SESSION_MS);
       if (endAt <= startAt) endAt = new Date(endAt.getTime() + 24 * 3600 * 1000);   // past midnight

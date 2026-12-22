@@ -122,6 +122,33 @@ LINEUP_API_URL=https://lineup.kab.info
 
 The job also uses `REACT_APP_JSDB_STATE` and `REACT_APP_JSRP_BACKEND`.
 
+## Lineup Routing Job (playout Mac only)
+
+Read only by `scripts/lineup-routing.mjs` (see `LINEUP-ROUTING-README.md`). Not `REACT_APP_`
+variables, so they never reach the browser bundle.
+
+```bash
+MDB_URL=                             # MDB REST base URL, without /rest
+MDB_TOKEN=                           # optional Bearer token, if MDB asks for one
+ROUTING_BACKUP_ROOT=/Volumes/original/__BACKUP   # the backup share (smb://10.66.1.30/original), mounted
+ROUTING_ROOT=/Volumes/TO FROM        # the routing share (smb://10.66.23.180/TO FROM), mounted
+
+# Optional
+ROUTING_TYPE_FOLDER=SHIUR-BOKER      # lesson-type folder under ROUTING_ROOT
+ROUTING_BACKUP_MONTHS=1000           # how many of the newest month folders to search (default: all; folders are by backup date)
+ROUTING_MAX_CONVERSIONS=4            # conversions per run
+ROUTING_REPLACE_OLD=1                # 0: keep last week's lesson files
+ROUTING_HEVC_ENCODER=hevc_videotoolbox   # or libx265
+ROUTING_HEVC_BITRATE=8M
+ROUTING_AAC_BITRATE=192k
+FFMPEG_PATH=ffmpeg
+FFPROBE_PATH=ffprobe
+LINEUP_ROUTING_FILE=/opt/backup/state/lineup_routing.json
+```
+
+It also uses `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `NOTIFY_TO` and `LINEUP_API_URL` from the lineup
+playlists job.
+
 ## Example `.env` File
 
 ```bash

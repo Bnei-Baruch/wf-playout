@@ -25,6 +25,9 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {loadEnv, makeHeaders, makeFetchJson, makeJsdb, readJsonFile, writeJsonFile, TIMEOUT_MS} from './lib/runner-io.mjs';
 import {sendMail} from './lib/mail.mjs';
+import {installLanFetchFallback} from './lib/lan-fetch.mjs';
+
+installLanFetchFallback();
 
 // src/shared/*.js are ES modules in a package without "type": "module". Node 22 loads them but
 // warns on every run; keep that out of the hourly log.

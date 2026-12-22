@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hourly lineup routing job (see LINEUP-ROUTING-README.md).
+  Install on the playout Mac (shidur@10.66.1.82, system timezone Asia/Jerusalem):
+    cp scripts/org.bb.lineup-routing.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/org.bb.lineup-routing.plist
+  Same Node as the collection sync: the standalone build at ~/opt/node, not Homebrew
+  (lesson-controller links Homebrew's GStreamer/GLib, and a brew install can upgrade them).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key> <string>org.bb.lineup-routing</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/shidur/opt/node/bin/node</string>
+    <string>/Users/shidur/Projects/wf-playout/scripts/lineup-routing.mjs</string>
+  </array>
+
+  <key>WorkingDirectory</key><string>/Users/shidur/Projects/wf-playout</string>
+
+  <!-- Hourly: routes old lessons and re-checks them for corrected versions until they air. launchd never starts a run while the previous one is still converting. -->
+  <key>StartInterval</key><integer>3600</integer>
+  <key>RunAtLoad</key><true/>
+
+  <key>StandardOutPath</key><string>/Users/shidur/Library/Logs/lineup-routing.log</string>
+  <key>StandardErrorPath</key><string>/Users/shidur/Library/Logs/lineup-routing.log</string>
+
+  <key>KeepAlive</key><false/>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- The job sends mail with the system curl in /usr/bin. -->
+    <key>PATH</key><string>/Users/shidur/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>
