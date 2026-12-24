@@ -82,3 +82,38 @@ test('a slot with a part plays the part, ignores cut marks and keeps the 2 s lim
   assert.deepEqual((await run({extraSec: 2, lessonPart: part, slot})).points, [0, 2520]);
   assert.equal(clipFor({part, slot, lesson: {}}, 3000000).cut, undefined);
 });
+
+test('each session is promoted from 01 on its own', async () => {
+  const file = {
+    source_id: 's1', sha1: 'x', file_name: 'mlt_s_test_lesson', line: {uid: 'AAAA1111'},
+    source: {converted: {filename: '/backup/files/sources/2026/test.mp4', file_uid: 'f1', duration: lineupSec}},
+  };
+  const slot = (id) => ({id, sortOrder: 1, slotType: 'recorded_lesson', lesson: {id, sourceRef: id,
+    recordingDate: '2010-08-29', videoDurationSec: lineupSec, kmPageLink: 'https://kabbalahmedia.info/he/lessons/cu/AAAA1111'}});
+  const session = (sessionIndex, start, end, slots) =>
+    ({dayOfWeek: 6, sessionIndex, broadcastStartTime: start, broadcastEndTime: end, slots});
+  const night = session(0, '02:40', '05:20', [slot('a'), {id: 'w', sortOrder: 2, slotType: 'workshop'}, {...slot('b'), sortOrder: 3}]);
+  const afternoon = session(1, '15:45', '17:30', [slot('c')]);
+  const store = {};
+  let state = {};
+  const runAt = async (now) => {
+    const r = await runLineupPlaylists(state, {
+      now: new Date(now), wfBase: 'http://wf', lineupBase: 'http://lineup', partcut: null,
+      getKeyframes: async () => ({ok: false}),
+      jsdb: {get: async () => ({...store}), put: async (p, d) => { store[p.split('/').pop()] = d; },
+        del: async (p) => { delete store[p.split('/').pop()]; }},
+      fetchJson: async (url) => (url.startsWith('http://wf/') ? [file]
+        : {days: url.endsWith('/2026-12-20') ? [night, afternoon] : []}),
+    });
+    state = r.state;
+  };
+  const numbered = () => Object.keys(store).filter(n => /^\d\d$/.test(n)).sort()
+    .map(n => `${n}<-${store[n].sync.promotedFrom}`);
+
+  await runAt('2026-12-25T12:00:00Z');
+  assert.deepEqual(numbered(), ['01<-2026-12-26_01', '02<-2026-12-26_02']);
+  await runAt('2026-12-26T02:00:00Z');   // 04:00 in Israel: the night session is on air
+  assert.deepEqual(numbered(), ['01<-2026-12-26_01', '02<-2026-12-26_02']);
+  await runAt('2026-12-26T05:00:00Z');   // 07:00: it has ended
+  assert.deepEqual(numbered(), ['01<-2026-12-26_03']);
+});

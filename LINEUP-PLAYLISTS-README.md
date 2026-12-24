@@ -63,23 +63,27 @@ partcut runs one job at a time and needs 30–90 minutes per lesson. Its uploads
 
 ## Promotion to 01, 02 …
 
+Each broadcast session is its own lineup and starts at `01`. On a day with two sessions the staged
+names run on (`_01`, `_02`, `_03`), and after the first session the second one's playlists are
+copied to `01` … and the extra numbers are removed.
+
 Promotion runs on the first hourly run after a session has ended (+15 min grace), and targets the
-**next broadcast day**:
+**next session**:
 
 - **Staged `YYYY-MM-DD_NN` exists:** it is copied to `NN`. A staged playlist that was edited in the
   editor is copied as edited.
 - **The existing `NN` was written by this job:** it is replaced.
 - **The existing `NN` is hand-made:**
-  - dated more than 24 h before the day's first session: it's a leftover, and is replaced;
-  - dated later: someone prepared it for this day, so it is **not touched**, and the email reports a
+  - dated more than 24 h before the session, or left from an earlier session of the same day: it's a leftover, and is replaced;
+  - dated later: someone prepared it for this session, so it is **not touched**, and the email reports a
     conflict.
 - **`NN` was edited after promotion:** it is kept. Later runs don't overwrite it.
-- **Our own `NN` above the day's count:** deleted. Hand-made ones are never deleted.
-- **A day with nothing for the job** (all lessons older than the cutoff): only our own leftovers are
+- **Our own `NN` above the session's count:** deleted. Hand-made ones are never deleted.
+- **A session with nothing for the job** (all lessons older than the cutoff): only our own leftovers are
   cleared, so `01` doesn't keep showing an earlier day's lesson.
 
 A file that partcut finishes after promotion is still copied in on a later run, up to the session
-start. While a session is on air, that day's playlists are never touched.
+start. While a session is on air, the playlists are never touched.
 
 ## Email
 

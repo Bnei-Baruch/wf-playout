@@ -557,34 +557,46 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
 
   // 4. Promotion: copy the next day's staged set to 01..NN once nothing is on air.
   const onAir = allSessions.some(s => nowMs >= s.startAt.getTime() && nowMs < s.endAt.getTime() + ON_AIR_GRACE_MS);
-  let target = null;
+  // Each broadcast session is its own lineup: its playlists are promoted to 01.. on their own.
+  let target = null;    // {day, session}
+  const sessionsOf = (day) => day.sessions.map(session => ({day, session}));
   if (opts.promoteDate) {
-    target = allDays.find(d => d.date === opts.promoteDate) || null;
+    // The day's next session that has not ended, else its last one.
+    const list = allDays.filter(d => d.date === opts.promoteDate).flatMap(sessionsOf);
+    target = list.find(t => t.session.endAt.getTime() > nowMs) || list[list.length - 1] || null;
   } else if (!onAir && !opts.date) {
-    // The next broadcast day, even one with nothing for us: its 01.. must not keep showing an
-    // earlier day's lessons, so our leftovers are cleared below.
-    target = allDays.find(d => { const f = firstStartOf(d); return f && f.getTime() > nowMs; }) || null;
+    // The next session, even one with nothing for us: its 01.. must not keep showing an
+    // earlier session's lessons, so our leftovers are cleared below.
+    target = allDays.flatMap(sessionsOf).filter(t => t.session.startAt.getTime() > nowMs)
+      .sort((a, b) => a.session.startAt - b.session.startAt)[0] || null;
   }
-  const promotion = {date: target ? target.date : null, onAir, rows: []};
+  const promotion = {date: target ? target.day.date : null, session: target ? target.session.start : null, onAir, rows: []};
   if (target) {
-    const D = target.date;
-    const firstAt = firstStartOf(target);
-    const already = state.promoted.date === D;
+    const D = target.day.date;
+    const S = target.session.start;
+    const firstAt = target.session.startAt;
+    // A state written before sessions were told apart has no session: it was the day's first.
+    const promotedSession = state.promoted.session || (target.day.sessions[0] && target.day.sessions[0].start);
+    const already = state.promoted.date === D && promotedSession === S;
     const written = already ? {...state.promoted.names} : {};
-    const count = Math.min(target.groups.length, MAX_NUMBERED);
+    // When the earlier session of this day started: a playlist dated no later is left over from it.
+    const earlier = target.day.sessions.filter(s => s.startAt < firstAt).pop();
+    const groups = target.day.groups.filter(g => g.startAt.getTime() === firstAt.getTime());
+    const count = Math.min(groups.length, MAX_NUMBERED);
     for (let i = 1; i <= count; i++) {
       const nn = numberName(i);
-      const src = view[stagedName(D, nn)];
+      const from = groups[i - 1].staged;
+      const src = view[from];
       const tgt = db[nn];
-      const row = {name: nn, from: stagedName(D, nn)};
+      const row = {name: nn, from};
       promotion.rows.push(row);
       if (!src) { row.action = 'not ready'; continue; }
       const copy = {...src, sync: {key: SYNC_KEY, fingerprint: fingerprint(src.playlist || []), date: D, number: nn,
-        promotedFrom: stagedName(D, nn)}};
+        session: S, promotedFrom: from}};
       if (!tgt) {
         put(nn, copy); written[nn] = copy.sync.fingerprint; row.action = 'promoted';
       } else if (isOursUnedited(tgt)) {
-        if (tgt.sync.date === D && tgt.sync.fingerprint === copy.sync.fingerprint) {
+        if (tgt.sync.date === D && tgt.sync.session === S && tgt.sync.fingerprint === copy.sync.fingerprint) {
           row.action = 'unchanged';
           written[nn] = tgt.sync.fingerprint;
         } else {
@@ -594,7 +606,8 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
         row.action = 'edited';   // changed by hand after we promoted it: leave it
       } else {
         const tgtAt = Date.parse(tgt.date);
-        const stale = Number.isFinite(tgtAt) && tgtAt < firstAt.getTime() - FOREIGN_FRESH_MS;
+        const stale = Number.isFinite(tgtAt) && (tgtAt < firstAt.getTime() - FOREIGN_FRESH_MS ||
+          (!!earlier && tgtAt <= earlier.startAt.getTime()));
         if (stale) {
           put(nn, copy); written[nn] = copy.sync.fingerprint;
           row.action = 'promoted';
@@ -606,20 +619,20 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
         }
       }
     }
-    // Numbers above today's count that we promoted for an earlier day.
+    // Numbers above this session's count that we promoted for an earlier one.
     for (let i = count + 1; i <= MAX_NUMBERED; i++) {
       const nn = numberName(i);
       const tgt = db[nn];
-      if (tgt && isOursUnedited(tgt) && tgt.sync.date !== D) {
+      if (tgt && isOursUnedited(tgt) && (tgt.sync.date !== D || tgt.sync.session !== S)) {
         del(nn);
         promotion.rows.push({name: nn, action: 'removed', note: `left over from ${tgt.sync.date}`});
       }
       delete written[nn];
     }
-    state.promoted = {date: D, at: already ? state.promoted.at : now.toISOString(), names: written};
+    state.promoted = {date: D, session: S, at: already ? state.promoted.at : now.toISOString(), names: written};
     const done = promotion.rows.filter(r => r.action === 'promoted' || r.action === 'removed');
     if (done.length) {
-      events.push({kind: 'promoted', text: `${D}: ${done.map(r => `${r.name} ${r.action}${r.note ? ` (${r.note})` : ''}`).join(', ')}`});
+      events.push({kind: 'promoted', text: `${D} ${S}: ${done.map(r => `${r.name} ${r.action}${r.note ? ` (${r.note})` : ''}`).join(', ')}`});
     }
   }
 
@@ -702,7 +715,7 @@ export const formatReport = (result) => {
   });
   const p = result.promotion;
   if (p && p.date) {
-    out.push(`Promotion to 01..NN for ${p.date}:`);
+    out.push(`Promotion to 01..NN for ${p.date} ${p.session || ''}:`);
     if (!p.rows.length) out.push('  nothing to promote (no playlists for that day)');
     p.rows.forEach(r => out.push(`  ${r.name}  ${r.action}${r.note ? ` - ${r.note}` : ''}`));
     out.push('');
