@@ -33,11 +33,15 @@ coming broadcast days from the lineup service (lineup.kab.info), ahead of time:
    keeps its number, so the numbers don't shift while partcut works.
 4. Each item:
    - **Slot with a lineup part:** plays from the part's start to its end.
-   - **Slot without a part:** plays the whole lesson (0 to the lineup's length).
-   - **Out point = End Hafaka = the part end.** Playout plays in → out, and lesson-controller's
+   - **Slot without a part:** plays the cut marked in the lineup (`startTimecode`/`endTimecode`):
+     the slot's pair when it has both, else the lesson's; a single mark also counts. `42:49` means
+     minutes:seconds. It never runs past the end of the file, and an unreadable or reversed cut is
+     reported as a problem. With no marks it plays the whole lesson (0 to the lineup's length).
+   - **Out point = End Hafaka = the end of the part or cut.** Playout plays in → out, and lesson-controller's
      `total_ms` (what Companion shows) is out − in; it ignores End Hafaka.
    - The in point is snapped back to the nearest keyframe (at most 3 s), the same as in the editor.
-   - The lineup's lesson length must match the file within 2 s. The timecodes are relative to the
+   - The lineup's lesson length must match the file within 2 s for a slot with a part, and within
+     5 s without one. The timecodes are relative to the
      published file, and the `mlt_s` part file *is* that file.
 5. A playlist is written only when **all** its lessons have files. Until then the email shows it as
    *waiting*.

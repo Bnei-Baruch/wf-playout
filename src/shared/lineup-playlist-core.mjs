@@ -42,6 +42,9 @@ export const RECORDED_AFTER = '2009-01-25';
 export const MAX_NUMBERED = 12;
 // The lineup's published length and the workflow file's length differ only by rounding.
 export const EXACT_TOLERANCE_SEC = 2;
+// A slot with no lineup part plays the whole lesson or the cut marked in the lineup; neither relies
+// on part timecodes, so the lengths may differ a little more.
+export const WHOLE_LESSON_TOLERANCE_SEC = 5;
 export const DEFAULT_LOOKAHEAD_DAYS = 7;
 // A group still not ready this close to its session start gets one escalation email.
 export const LATE_ALERT_MS = 6 * 3600 * 1000;
@@ -67,6 +70,25 @@ export const parseTimecode = (tc) => {
   const m = tc.trim().match(/^(\d+):([0-5]\d):([0-5]\d)$/);
   if (!m) return null;
   return ((Number(m[1]) * 3600) + (Number(m[2]) * 60) + Number(m[3])) * 1000;
+};
+
+// A cut mark is read as the lineup reads it: '42:49' is minutes:seconds, '0:42:49' h:mm:ss.
+const parseCutMark = (tc) => {
+  const m = String(tc).trim().match(/^(\d+):([0-5]\d)$/);
+  return m ? ((Number(m[1]) * 60) + Number(m[2])) * 1000 : parseTimecode(String(tc));
+};
+
+const hasMark = (v) => v !== null && v !== undefined && String(v).trim() !== '';
+
+// The cut marked for a slot with no part: the slot's pair when it has both, else the lesson's,
+// else whatever single mark there is. Null when nothing is marked.
+export const cutMarksOf = ({slot, lesson}) => {
+  const pairOf = (o) => ({start: o && o.startTimecode, end: o && o.endTimecode});
+  const s = pairOf(slot);
+  const l = pairOf(lesson);
+  if (hasMark(s.start) && hasMark(s.end)) return s;
+  if (hasMark(l.start) || hasMark(l.end)) return l;
+  return hasMark(s.start) || hasMark(s.end) ? s : null;
 };
 
 export const cuUidFromKmPageLink = (link) =>
@@ -181,11 +203,12 @@ export const planDays = (weeks) => {
 };
 
 // The stretch of the file a slot plays, on the mlt_s part file's own timeline (origin 0).
-// -> {inMs, endMs} or {error}
+// -> {inMs, endMs, cut?} or {error}
 export const clipFor = (member, fileMs) => {
   const {part, lesson} = member;
   let inMs;
   let endMs;
+  let cut = false;
   if (part) {
     inMs = parseTimecode(part.startTimecode);
     endMs = parseTimecode(part.endTimecode);
@@ -195,9 +218,22 @@ export const clipFor = (member, fileMs) => {
   } else {
     inMs = 0;
     endMs = Math.floor(Number(lesson.videoDurationSec) || 0) * 1000 || fileMs;
+    const marks = cutMarksOf(member);
+    if (marks) {
+      cut = true;
+      const from = hasMark(marks.start) ? parseCutMark(marks.start) : 0;
+      const to = hasMark(marks.end) ? parseCutMark(marks.end) : endMs;
+      if (from === null || to === null || to <= from) {
+        return {error: `unreadable cut in the lineup (${marks.start || '-'} -> ${marks.end || '-'})`};
+      }
+      inMs = from;
+      endMs = to;
+    }
   }
-  if (inMs >= fileMs) return {error: `part starts at ${fmtMs(inMs)}, after the end of the file (${fmtMs(fileMs)})`};
-  return {inMs, endMs: Math.min(endMs, fileMs)};
+  if (inMs >= fileMs) {
+    return {error: `${cut ? 'the cut' : 'part'} starts at ${fmtMs(inMs)}, after the end of the file (${fmtMs(fileMs)})`};
+  }
+  return {inMs, endMs: Math.min(endMs, fileMs), ...(cut ? {cut} : {})};
 };
 
 // ---------------------------------------------------------------------------- the run
@@ -351,7 +387,8 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
     if (!record) return {cu, ...(await partcutStep(cu, lesson))};
     const fileSec = Number(record.source.converted.duration) || 0;
     const lineupSec = Number(lesson.videoDurationSec) || 0;
-    if (lineupSec && Math.abs(fileSec - lineupSec) > EXACT_TOLERANCE_SEC) {
+    const tolerance = member.part ? EXACT_TOLERANCE_SEC : WHOLE_LESSON_TOLERANCE_SEC;
+    if (lineupSec && Math.abs(fileSec - lineupSec) > tolerance) {
       return {cu, record, status: 'problem',
         reason: `${record.file_name} is ${fmtMs(fileSec * 1000)} but the lineup lesson is ${fmtMs(lineupSec * 1000)}`};
     }
@@ -651,7 +688,8 @@ export const formatReport = (result) => {
       (g.lessons || g.members.map(member => ({member}))).forEach(l => {
         const m = l.member;
         const clip = l.record ? clipFor(m, Math.floor((Number(l.record.source.converted.duration) || 0) * 1000)) : null;
-        const what = m.part ? `part ${m.part.partNumber}` : 'whole lesson';
+        const what = m.part ? `part ${m.part.partNumber}`
+          : cutMarksOf(m) ? 'cut in the lineup' : 'whole lesson';
         out.push(`      ${m.lesson.sourceRef || m.lesson.id}  [rec ${recordedOn(m.lesson)}, ${what}]`);
         if (l.record) {
           out.push(`        ${l.record.file_name}  ${clip && !clip.error ? `${fmtMs(clip.inMs)} -> ${fmtMs(clip.endMs)}` : (clip && clip.error) || ''}`);

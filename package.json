@@ -8,6 +8,7 @@
     "deploy": "webpack --mode=production && scripts/deploy.sh",
     "collection-sync": "node scripts/collection-sync.mjs",
     "lineup-playlists": "node scripts/lineup-playlists.mjs",
+    "test:lineup-playlists": "node --test scripts/lineup-playlists.test.mjs",
     "lineup-routing": "node scripts/lineup-routing.mjs",
     "test:lineup-routing": "node --test scripts/lineup-routing.test.mjs"
   },
