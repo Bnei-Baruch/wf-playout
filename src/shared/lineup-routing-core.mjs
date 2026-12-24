@@ -33,7 +33,7 @@ export const ON_AIR_GRACE_MS = 15 * 60 * 1000;
 // A lesson still not in the routing folder this close to its session gets one alert.
 export const LATE_ALERT_MS = 6 * 3600 * 1000;
 
-export const PREFIXES = ['RAV', 'TAS', 'RABASH', 'SIHOT'];
+export const PREFIXES = ['RAV', 'TAS', 'RABASH', 'SIHOT', 'PTICHA'];
 // A lesson file this job may replace. Numbered clips never match.
 const LESSON_FILE_RE = new RegExp(`^(${PREFIXES.join('|')})_\\d{4}-\\d{2}-\\d{2}_.*\\.(mov|mp4)$`, 'i');
 export const isLessonFile = (name) => LESSON_FILE_RE.test(name || '');
@@ -46,6 +46,7 @@ const normHe = (s) => String(s || '').replace(/["'״׳“”‘’`]/g, '');
 // Which prefix a lesson file gets. Alex's system reads only this prefix to send the lesson's start
 // and end to the lesson lineup, so it must be exact and in capitals.
 //   SIHOT   the series "שיחות על הדרך"
+//   PTICHA  "פתיחה לחכמת הקבלה" (Companion reports it to the lineup as TAS)
 //   RABASH  the TES series that Rabash himself teaches
 //   TAS     every other TES lesson
 //   RAV     everything else, including lessons on Rabash's articles and letters
@@ -54,6 +55,9 @@ export const prefixFor = ({sourceRef, collectionNames = [], fileName} = {}) => {
   const texts = [sourceRef, ...collectionNames].filter(Boolean);
   const all = normHe(texts.join(' | '));
   if (/שיחות על הדרך/.test(all)) return {prefix: 'SIHOT', why: 'שיחות על הדרך'};
+  if (/פתיחה לחכמת הקבלה/.test(all) || /_bs-pticha/.test(fileName || '')) {
+    return {prefix: 'PTICHA', why: 'פתיחה לחכמת הקבלה'};
+  }
   const tesHit = texts.find(t => /תלמוד עשר הספירות|תעס/.test(normHe(t)));
   const isTes = !!tesHit || /_bs-tes/.test(fileName || '');
   if (isTes) {

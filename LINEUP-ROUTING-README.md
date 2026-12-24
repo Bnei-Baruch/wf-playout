@@ -35,6 +35,7 @@ folder, ahead of their broadcast. Until now Natasha did this by hand.
    | Prefix | Lesson |
    |---|---|
    | `SIHOT` | the series "שיחות על הדרך" |
+   | `PTICHA` | "פתיחה לחכמת הקבלה" (Companion reports it to the lineup as `TAS`) |
    | `RABASH` | the TES series Rabash himself teaches |
    | `TAS` | every other TES lesson |
    | `RAV` | everything else, including lessons on Rabash's articles and letters |

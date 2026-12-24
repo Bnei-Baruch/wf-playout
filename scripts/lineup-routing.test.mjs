@@ -33,6 +33,13 @@ test('interlacing is detected from the frames, not only the flag', () => {
   assert.equal(deinterlaceFilter(flagged, {tff: 0, bff: 0, progressive: 2214}), null);
 });
 
+test('the opening lessons get PTICHA, and those files count as lesson files', () => {
+  assert.equal(prefixFor({sourceRef: 'בעל הסולם. פתיחה לחכמת הקבלה, שיעור 11'}).prefix, 'PTICHA');
+  assert.equal(prefixFor({sourceRef: 'x', fileName: 'heb_o_rav_2006-06-01_lesson_bs-pticha_n1-1.mp4'}).prefix, 'PTICHA');
+  assert.equal(prefixFor({sourceRef: 'בעל הסולם. פתיחה לפירוש הסולם'}).prefix, 'RAV');
+  assert.ok(isLessonFile('PTICHA_2006-06-01_lesson_bs-pticha_n1-1.mp4'));
+});
+
 test('routingName keeps the version and part suffixes', () => {
   assert.equal(routingName('RAV', 'heb_o_rav_2003-06-01_lesson_rb-igeret-28_n1-1.mp4'),
     'RAV_2003-06-01_lesson_rb-igeret-28_n1-1.mp4');
