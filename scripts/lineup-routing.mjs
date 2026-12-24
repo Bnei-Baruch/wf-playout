@@ -17,8 +17,8 @@
 
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
-import {createReadStream} from 'node:fs';
+import {spawn, execFile} from 'node:child_process';
+import {createReadStream, existsSync} from 'node:fs';
 import {readdir, stat, rename, rm, access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {loadEnv, makeHeaders, makeFetchJson, readJsonFile, writeJsonFile} from './lib/runner-io.mjs';
@@ -243,6 +243,18 @@ const convert = async (src, dest) => {
   return {ok: true};
 };
 
+// Mounts an SMB share whose folder is missing (after a reboot or a dropped connection). macOS takes
+// the password from the keychain. A failure is only logged: the run then reports the folder as
+// unreachable, and the next run tries again. The timeout ends a mount stuck on a password window.
+const ensureMounted = async (folder, share) => {
+  if (!share || existsSync(folder)) return;
+  const r = await new Promise((resolve) => execFile('/usr/bin/osascript',
+    ['-e', `mount volume ${JSON.stringify(share)}`], {timeout: 60000},
+    (error, out, err) => resolve({error, err})));
+  console.log(r.error ? `${stamp()} could not mount ${share}: ${(r.err || r.error.message).trim().slice(0, 200)}`
+    : `${stamp()} mounted ${share}`);
+};
+
 const mail = async (subject, text) => {
   try {
     await sendMail({...MAIL, subject, text});
@@ -261,6 +273,9 @@ const main = async () => {
   if (has('--date') && !isYmd(date)) { console.error('--date takes YYYY-MM-DD'); return 2; }
   const dryRun = has('--dry-run');
   const sendEmail = !dryRun && !has('--no-email');
+
+  await ensureMounted(BACKUP_ROOT, env.ROUTING_BACKUP_SHARE);
+  await ensureMounted(ROUTING_ROOT, env.ROUTING_SHARE);
 
   const prevState = readJsonFile(STORE);
   const sha1Cache = {...(prevState.sha1Cache || {})};

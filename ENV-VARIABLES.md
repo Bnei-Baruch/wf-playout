@@ -134,6 +134,8 @@ ROUTING_BACKUP_ROOT=/Volumes/original/__BACKUP   # the backup share (smb://10.66
 ROUTING_ROOT=/Volumes/TO FROM        # the routing share (smb://10.66.23.180/TO FROM), mounted
 
 # Optional
+ROUTING_BACKUP_SHARE=smb://10.66.1.30/original       # mounted when ROUTING_BACKUP_ROOT is missing
+ROUTING_SHARE=smb://10.66.23.180/TO%20FROM          # mounted when ROUTING_ROOT is missing
 ROUTING_TYPE_FOLDER=SHIUR-BOKER      # lesson-type folder under ROUTING_ROOT
 ROUTING_BACKUP_MONTHS=1000           # how many of the newest month folders to search (default: all; folders are by backup date)
 ROUTING_MAX_CONVERSIONS=4            # conversions per run

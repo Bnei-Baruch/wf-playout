@@ -85,6 +85,8 @@ node --test scripts/lineup-routing.test.mjs                 # the logic, with ev
 MDB_URL=…                                  # MDB REST base, without /rest
 ROUTING_BACKUP_ROOT=/Volumes/original/__BACKUP
 ROUTING_ROOT=/Volumes/TO FROM
+ROUTING_BACKUP_SHARE=smb://10.66.1.30/original   # mounted by the job if the folder is missing
+ROUTING_SHARE=smb://10.66.23.180/TO%20FROM      # (the password must be saved in the Mac's keychain)
 FFMPEG_PATH=…                              # if ffmpeg is not on the launchd PATH
 ```
 
