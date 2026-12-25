@@ -40,8 +40,8 @@ coming broadcast days from the lineup service (lineup.kab.info), ahead of time:
    - **Out point = End Hafaka = the end of the part or cut.** Playout plays in → out, and lesson-controller's
      `total_ms` (what Companion shows) is out − in; it ignores End Hafaka.
    - The in point is snapped back to the nearest keyframe (at most 3 s), the same as in the editor.
-   - The lineup's lesson length must match the file within 2 s for a slot with a part, and within
-     5 s without one. The timecodes are relative to the
+   - The lineup's lesson length must match the file within 5 s, for every slot, parts included.
+     The timecodes are relative to the
      published file, and the `mlt_s` part file *is* that file.
 5. A playlist is written only when **all** its lessons have files. Until then the email shows it as
    *waiting*.
@@ -60,6 +60,18 @@ coming broadcast days from the lineup service (lineup.kab.info), ahead of time:
 - **partcut is unreachable:** the job retries every hour.
 
 partcut runs one job at a time and needs 30–90 minutes per lesson. Its uploads pause 05:00–08:00.
+
+## Check against the lineup
+
+At the end of every run, each stored playlist of a session that hasn't started is compared with the
+lineup: the staged `YYYY-MM-DD_NN` (also on a day that is already frozen) and the promoted `01`….
+It must hold the same lessons, end exactly where the lineup ends them, and start no later than the
+lineup and at most 1.5 s earlier (the keyframe). Otherwise the run reports a problem:
+
+    <name> does not match the lineup: plays A -> B but the lineup says C -> D
+
+This only reports. It never changes or deletes a playlist, so a playlist edited by hand stays as
+it is and is reported until the session starts.
 
 ## Promotion to 01, 02 …
 

@@ -40,11 +40,11 @@ export const SYNC_KEY = 'lineup';
 export const RECORDED_AFTER = '2009-01-25';
 // Companion shows numbered playlists 01..12 only.
 export const MAX_NUMBERED = 12;
-// The lineup's published length and the workflow file's length differ only by rounding.
-export const EXACT_TOLERANCE_SEC = 2;
-// A slot with no lineup part plays the whole lesson or the cut marked in the lineup; neither relies
-// on part timecodes, so the lengths may differ a little more.
-export const WHOLE_LESSON_TOLERANCE_SEC = 5;
+// How far the workflow file's length may be from the lineup's published length. One limit for every
+// slot, parts included.
+export const LENGTH_TOLERANCE_SEC = 5;
+// How far before the lineup's start a stored playlist may start: the in point sits on a keyframe.
+export const EARLY_START_MS = 1500;
 export const DEFAULT_LOOKAHEAD_DAYS = 7;
 // A group still not ready this close to its session start gets one escalation email.
 export const LATE_ALERT_MS = 6 * 3600 * 1000;
@@ -236,6 +236,36 @@ export const clipFor = (member, fileMs) => {
   return {inMs, endMs: Math.min(endMs, fileMs), ...(cut ? {cut} : {})};
 };
 
+// What a stored playlist gets wrong against the lineup's slots: the same lessons in the same order,
+// each ending exactly where the lineup ends it and starting no later, and at most EARLY_START_MS
+// earlier. -> [text], empty when it matches.
+export const mismatchesOf = (name, playlist, members) => {
+  const rows = (playlist && playlist.playlist) || [];
+  const wrong = (text) => `${name} does not match the lineup: ${text}`;
+  const sameLesson = (row, {lesson}) => (row.lineup && row.lineup.lessonId
+    ? row.lineup.lessonId === lesson.id
+    : !!row.uid && row.uid === cuUidFromKmPageLink(lesson.kmPageLink));
+  if (rows.length !== members.length || rows.some((row, i) => !sameLesson(row, members[i]))) {
+    const held = rows.map(r => (r.lineup && r.lineup.sourceRef) || r.file_name || r.uid).join(' + ');
+    const said = members.map(m => m.lesson.sourceRef || m.lesson.id).join(' + ');
+    return [wrong(`holds ${held || 'nothing'} but the lineup says ${said || 'nothing'}`)];
+  }
+  const out = [];
+  rows.forEach((row, i) => {
+    const item = rows.length > 1 ? ` (item ${i + 1})` : '';
+    const clip = clipFor(members[i], Math.floor(Number(row.duration) * 1000) || Infinity);
+    if (clip.error) { out.push(wrong(`${clip.error}${item}`)); return; }
+    // inpoint/outpoint are arrays (one entry per pair), scalars in old playlists.
+    const inMs = Number([].concat(row.inpoint)[0]);
+    const outMs = Number([].concat(row.outpoint).pop());
+    const early = clip.inMs - inMs;
+    if (outMs === clip.endMs && early >= 0 && early <= EARLY_START_MS) return;
+    out.push(wrong(`plays ${fmtMs(inMs)} -> ${fmtMs(outMs)} but the lineup says ` +
+      `${fmtMs(clip.inMs)} -> ${fmtMs(clip.endMs)}${item}`));
+  });
+  return out;
+};
+
 // ---------------------------------------------------------------------------- the run
 
 // state: the persisted record (see STATE shape in the README); a copy is returned updated.
@@ -387,8 +417,7 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
     if (!record) return {cu, ...(await partcutStep(cu, lesson))};
     const fileSec = Number(record.source.converted.duration) || 0;
     const lineupSec = Number(lesson.videoDurationSec) || 0;
-    const tolerance = member.part ? EXACT_TOLERANCE_SEC : WHOLE_LESSON_TOLERANCE_SEC;
-    if (lineupSec && Math.abs(fileSec - lineupSec) > tolerance) {
+    if (lineupSec && Math.abs(fileSec - lineupSec) > LENGTH_TOLERANCE_SEC) {
       return {cu, record, status: 'problem',
         reason: `${record.file_name} is ${fmtMs(fileSec * 1000)} but the lineup lesson is ${fmtMs(lineupSec * 1000)}`};
     }
@@ -642,6 +671,36 @@ export const runLineupPlaylists = async (prevState, deps, opts = {}) => {
       if (o.op === 'put') await deps.jsdb.put(`${PLAYLISTS_PATH}/${o.name}`, o.data);
       else await deps.jsdb.del(`${PLAYLISTS_PATH}/${o.name}`);
       log(`${o.op === 'put' ? 'wrote' : 'deleted'} ${o.name}`);
+    }
+  }
+
+  // 6. Check what is stored against the lineup, for every session still ahead - frozen days
+  //    included. Report only: nothing here changes or deletes a playlist.
+  const check = (key, name, members) => {
+    mismatchesOf(name, view[name], members).forEach((text, i) => problem(`match:${key}:${name}:${i}`, text));
+  };
+  const ahead = (startAt) => startAt.getTime() > nowMs;
+  allDays.forEach(day => {
+    day.groups.filter(g => ahead(g.startAt) && view[g.staged]).forEach(g => check(day.date, g.staged, g.members));
+    // A staged playlist of a session still ahead that the lineup has no group for.
+    Object.keys(view).forEach(name => {
+      const m = name.match(stagedNameRe);
+      if (!m || m[1] !== day.date || day.groups.some(g => g.staged === name)) return;
+      if (view[name] && Date.parse(view[name].date) > nowMs) check(day.date, name, []);
+    });
+  });
+  // The promoted 01.., while their session is still ahead.
+  const promotedDay = allDays.find(d => d.date === state.promoted.date);
+  const promoted = promotedDay && promotedDay.sessions.find(
+    s => s.start === (state.promoted.session || promotedDay.sessions[0].start));
+  if (promoted && ahead(promoted.startAt)) {
+    const groups = promotedDay.groups.filter(g => g.startAt.getTime() === promoted.startAt.getTime());
+    for (let i = 1; i <= MAX_NUMBERED; i++) {
+      const nn = numberName(i);
+      // Past this session's count only what we promoted: anything else there is not ours to judge.
+      if (view[nn] && (i <= groups.length || (state.promoted.names || {})[nn])) {
+        check(`${promotedDay.date}:${promoted.start}`, nn, groups[i - 1] ? groups[i - 1].members : []);
+      }
     }
   }
 
